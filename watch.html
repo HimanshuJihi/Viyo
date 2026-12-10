@@ -78,6 +78,10 @@
         import { getFirestore, doc, getDoc, collection, query, orderBy, limit, getDocs, updateDoc, increment, arrayUnion, arrayRemove, addDoc, where, setDoc, serverTimestamp, startAfter, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { db, auth } from "./firebase-config.js";
+        import { recordCreatorViewEvent } from "./assets/js/creator-view-events.js";
+        import { createPlaybackWatchTimeTracker } from "./assets/js/watch-time-tracker.js";
+        import { bindCreatorAvatar, getCreatorProfile } from "./assets/js/creator-avatar-cache.js";
+        let activeWatchTimeTracker = null;
 
         // Helper function to escape HTML/XML for XSS prevention
         function escapeHTML(str) {
@@ -277,8 +281,8 @@
             
             let isAuthorMonetized = false;
             try {
-                const authorDoc = await getDoc(doc(db, "users", blog.authorUid));
-                if (authorDoc.exists() && authorDoc.data().isMonetized) {
+                const authorProfile = await getCreatorProfile(db, blog.authorUid);
+                if (authorProfile?.isMonetized) {
                     isAuthorMonetized = true;
                 }
             } catch(e) {}
@@ -342,9 +346,18 @@
                 }
 
                 if (blog.video && !blog.youtubeUrl) {
-                    updateDoc(docRef, { views: increment(1), longVideoViews: increment(1) }).catch(e => { console.warn("Failed to increment views:", e.message); });
+                    updateDoc(docRef, { views: increment(1), longVideoViews: increment(1) })
+                        .then(() => recordCreatorViewEvent(db, blog.authorUid, blogId, blog.isFlicker ? 'flick' : 'video'))
+                        .catch(e => { console.warn("Failed to increment views or record creator view:", e.message); });
                 } else {
-                    updateDoc(docRef, { views: increment(1) }).catch(e => { console.warn("Failed to increment views:", e.message); });
+                    updateDoc(docRef, { views: increment(1) })
+                        .then(() => recordCreatorViewEvent(
+                            db,
+                            blog.authorUid,
+                            blogId,
+                            blog.isFlicker ? 'flick' : (blog.youtubeUrl ? 'video' : 'blog')
+                        ))
+                        .catch(e => { console.warn("Failed to increment views or record creator view:", e.message); });
                 }
             };
 
@@ -530,7 +543,7 @@
                     <h1 class="title">${blog.title}</h1>
                     <div class="author-row">
                         <div class="author-info">
-                            <img src="${blog.authorPhoto || 'https://via.placeholder.com/45'}" alt="${blog.author}" onclick="window.location.href='profile.html?uid=${blog.authorUid}'">
+                            <img id="watch-author-avatar" src="${blog.authorPhoto || 'https://via.placeholder.com/45'}" alt="${blog.author}" onclick="window.location.href='profile.html?uid=${blog.authorUid}'">
                             <div>
                                 <div style="display: flex; align-items: center;">
                                     <strong style="cursor:pointer; font-size: 1.1rem;" onclick="window.location.href='profile.html?uid=${blog.authorUid}'">${blog.author}</strong>
@@ -557,6 +570,7 @@
                     <!-- Comments will be rendered here by JavaScript -->
                 </div>
             `;
+            bindCreatorAvatar(db, document.getElementById('watch-author-avatar'), blog.authorUid || blog.userId || blog.uid, blog.authorPhoto);
 
             // Custom Player JS Init
             if (blog.video && !blog.youtubeUrl) { // Only for custom video player
@@ -564,6 +578,19 @@
                 const adOverlay = document.getElementById('ad-overlay');
                 const controlsContainer = document.querySelector('.controls');
                 let activeAdTimeListeners = [];
+                let isMainContentPlaying = false;
+                activeWatchTimeTracker?.stop();
+                const contentVideoUrl = new URL(blog.video, window.location.href).href;
+                activeWatchTimeTracker = createPlaybackWatchTimeTracker(
+                    videoElement,
+                    seconds => updateDoc(doc(db, "blogs", blogId), {
+                        audienceWatchSeconds: increment(seconds)
+                    }),
+                    () => !!auth.currentUser &&
+                        window.currentWatchBlog?.id === blogId &&
+                        isMainContentPlaying &&
+                        videoElement.currentSrc === contentVideoUrl
+                );
 
                 // Play Next Video Logic
                 const playNextVideo = () => {
@@ -595,6 +622,7 @@
                     if (adOverlay) adOverlay.style.display = 'none';
                     if (controlsContainer) controlsContainer.style.display = 'flex';
                     videoElement.src = videoSrc;
+                    isMainContentPlaying = true;
                     window.isPlayingMainVideo = true;
                     handleAutoPlayUI(videoElement.play());
                     videoElement.onended = playNextVideo; // Auto-play next video on end

@@ -396,6 +396,7 @@
     import { getAuth, onAuthStateChanged, updateProfile, deleteUser, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
     import { db, auth } from "./firebase-config.js";
     import { syncProfilePhotoReferences } from "./assets/js/profile-photo-sync.js";
+    import { bindCreatorAvatar, updateCreatorPhotoCache } from "./assets/js/creator-avatar-cache.js";
     let currentUser = null;
     let currentProfileData = {}; // Store loaded profile data for lists
     let profilePageBlogs = [];
@@ -543,6 +544,7 @@
                 try {
                     await setDoc(doc(db, "users", auth.currentUser.uid), { photoURL: dataURL }, { merge: true });
                     profilePhotoSaved = true;
+                    updateCreatorPhotoCache(auth.currentUser.uid, dataURL);
                     window.currentUserData = { ...window.currentUserData, photoURL: dataURL };
                     
                     await syncProfilePhotoReferences(db, auth.currentUser.uid, dataURL);
@@ -801,6 +803,7 @@
             
             if (docSnap.exists()) {
                 data = docSnap.data();
+                updateCreatorPhotoCache(uid, data.photoURL);
                 // Redundant block check removed, it's now handled in onAuthStateChanged
 
                 currentProfileData = data; // Store for list access
@@ -1566,7 +1569,7 @@
                         <div style="position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.7); padding: 2px 6px; border-radius: 4px; color: white; font-size: 0.8rem;">${icon}</div>
                     </div>
                     <div style="display: flex; gap: 10px; margin-top: 10px;">
-                        <img src="${authorPhoto}" loading="lazy" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 1px solid #444;" onclick="event.stopPropagation(); window.location.href='profile.html?uid=${blog.authorUid}'" alt="DP">
+                        <img class="creator-avatar" src="${authorPhoto}" loading="lazy" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 1px solid #444;" onclick="event.stopPropagation(); window.location.href='profile.html?uid=${blog.authorUid}'" alt="DP">
                         <div style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
                             <h4 class="grid-title-text" onclick="${targetAction}" style="margin: 0 0 4px 0; cursor: pointer;">${blog.title || 'Untitled'}</h4>
                             <p style="margin: 0; font-size: 0.85rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;" onclick="event.stopPropagation(); window.location.href='profile.html?uid=${blog.authorUid}'">@${blog.author || 'User'}</p>
@@ -1575,6 +1578,7 @@
                     </div>
                 `;
                 list.appendChild(item);
+                bindCreatorAvatar(db, item.querySelector('.creator-avatar'), blog.authorUid || blog.userId || blog.uid, authorPhoto);
             });
         } catch (e) {
             console.error("Error fetching liked content:", e);
@@ -1930,7 +1934,7 @@
 
         const authorHeader = `
             <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.1);">
-                <img src="${blog.authorPhoto || 'logo.png'}" style="width: 45px; height: 45px; border-radius: 50%; object-fit: cover; border: 2px solid #87ceeb; cursor: pointer;" onclick="window.location.href='profile.html?uid=${blog.authorUid}'">
+                <img class="creator-author-avatar" src="${blog.authorPhoto || 'logo.png'}" style="width: 45px; height: 45px; border-radius: 50%; object-fit: cover; border: 2px solid #87ceeb; cursor: pointer;" onclick="window.location.href='profile.html?uid=${blog.authorUid}'">
                 <div style="flex: 1;">
                     <strong style="color: #87ceeb; font-size: 1.1rem; cursor: pointer;" onclick="window.location.href='profile.html?uid=${blog.authorUid}'">${blog.author}</strong>
                         <span style="font-size: 0.8rem; color: #aaa; margin-top: 4px; display: block;">${blog.date ? window.timeAgo(blog.date) : ''}</span>
@@ -2589,6 +2593,7 @@
                             isVerified: isVerified,
                             usernameChangeHistory: currentProfileData.usernameChangeHistory || []
             }, { merge: true });
+            updateCreatorPhotoCache(currentUser.uid, photoURL);
             window.currentUserData = { ...window.currentUserData, name, photoURL, username, bio, isVerified };
 
             // Update author details in all existing blogs AND comments

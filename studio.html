@@ -100,6 +100,34 @@
             <span id="studio-headline-text" style="font-size: 1.2rem; color: #000; font-weight: bold; vertical-align: middle;"></span>
         </div>
 
+        <div class="monetization-card studio-view studio-view-overview" style="margin-bottom: 20px;">
+            <h2 style="margin-top: 0;">Default Content Category</h2>
+            <p style="color: #aaa; margin-top: 0;">This category is preselected for new posts. You can still change it for each upload.</p>
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <select id="creator-default-category" style="min-width: 220px; padding: 10px; border-radius: 8px; background: #222; color: white; border: 1px solid #444;">
+                    <option value="Entertainment">Entertainment</option>
+                    <option value="Music">Music</option>
+                    <option value="Vlogs">Vlogs</option>
+                    <option value="Gaming">Gaming</option>
+                    <option value="Education">Education</option>
+                    <option value="Sports">Sports</option>
+                    <option value="News & Politics">News &amp; Politics</option>
+                    <option value="Science & Technology">Science &amp; Technology</option>
+                    <option value="Comedy">Comedy</option>
+                    <option value="Travel & Events">Travel &amp; Events</option>
+                    <option value="Fashion & Beauty">Fashion &amp; Beauty</option>
+                    <option value="Food">Food</option>
+                    <option value="Devotional">Devotional</option>
+                    <option value="Gym & Fitness">Gym &amp; Fitness</option>
+                    <option value="Health">Health</option>
+                    <option value="Podcasts">Podcasts</option>
+                    <option value="Others">Others</option>
+                </select>
+                <button class="btn" type="button" onclick="window.saveCreatorDefaultCategory()">Save Default</button>
+                <span id="creator-default-category-status" role="status" style="color: #aaa;"></span>
+            </div>
+        </div>
+
         <!-- Stats -->
         <div class="stats-grid studio-view studio-view-overview" id="studio-stats-section">
             <div class="stat-card">
@@ -528,6 +556,27 @@ window.showToast = function(message, type = 'info') {
         } catch(e) { console.error("Error loading headline:", e); }
     }
 
+    window.saveCreatorDefaultCategory = async function() {
+        const select = document.getElementById('creator-default-category');
+        const status = document.getElementById('creator-default-category-status');
+        if (!auth.currentUser || !select.value) {
+            status.textContent = 'Please select a category while signed in.';
+            status.style.color = '#fca5a5';
+            return;
+        }
+        try {
+            await updateDoc(doc(db, "users", auth.currentUser.uid), {
+                defaultContentCategory: select.value
+            });
+            status.textContent = 'Default category saved.';
+            status.style.color = '#86efac';
+        } catch (error) {
+            console.error('Unable to save default content category:', error);
+            status.textContent = 'Could not save your default category.';
+            status.style.color = '#fca5a5';
+        }
+    };
+
         onAuthStateChanged(auth, async (user) => {
             if (user) {
                 await Promise.all([loadMonetizationConfig(), loadStudioHeadline()]);
@@ -546,6 +595,12 @@ window.showToast = function(message, type = 'info') {
                 const userDocRef = doc(db, "users", uid);
                 const userDocSnap = await getDoc(userDocRef);
                 const userData = userDocSnap.exists() ? userDocSnap.data() : {};
+                const defaultCategorySelect = document.getElementById('creator-default-category');
+                const savedCategory = userData.defaultContentCategory;
+                defaultCategorySelect.value = Array.from(defaultCategorySelect.options)
+                    .some(option => option.value === savedCategory)
+                    ? savedCategory
+                    : 'Others';
                 const actualFollowers = userData.followers ? userData.followers.length : 0;
                 const followersCount = Number(userData.followerCountOverride !== undefined ? userData.followerCountOverride : actualFollowers) || 0;
                 const isMonetized = userData.isMonetized === true;

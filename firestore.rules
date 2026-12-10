@@ -29,6 +29,47 @@ service cloud.firestore {
               resource.data.get('impressions_goal', 1)));
     }
 
+    function creatorViewMatchesBlog(contentId, creatorUid) {
+      let blogPath = /databases/$(database)/documents/blogs/$(contentId);
+      return exists(blogPath) &&
+        get(blogPath).data.get('authorUid', '') == creatorUid;
+    }
+
+    function creatorViewMatchesDramaEpisode(playlistId, contentId, creatorUid) {
+      let playlistPath = /databases/$(database)/documents/playlists/$(playlistId);
+      let episodePath = /databases/$(database)/documents/playlists/$(playlistId)/episodes/$(contentId);
+      return exists(playlistPath) &&
+        exists(episodePath) &&
+        (get(episodePath).data.get('authorUid', '') == creatorUid ||
+          get(playlistPath).data.get('authorUid', '') == creatorUid);
+    }
+
+    function isValidCreatorViewEvent() {
+      let data = request.resource.data;
+      return request.auth != null &&
+        data.keys().hasOnly(['creatorUid', 'contentId', 'contentType', 'viewedAt', 'playlistId']) &&
+        data.keys().hasAll(['creatorUid', 'contentId', 'contentType', 'viewedAt']) &&
+        data.creatorUid is string &&
+        data.contentId is string &&
+        data.contentType is string &&
+        data.contentType in ['blog', 'video', 'flick', 'drama'] &&
+        data.viewedAt == request.time &&
+        ((data.contentType != 'drama' &&
+            !data.keys().hasAny(['playlistId']) &&
+            creatorViewMatchesBlog(data.contentId, data.creatorUid)) ||
+          (data.contentType == 'drama' &&
+            data.get('playlistId', '') is string &&
+            creatorViewMatchesDramaEpisode(
+              data.get('playlistId', ''), data.contentId, data.creatorUid
+            )));
+    }
+
+    match /creatorViewEvents/{eventId} {
+      allow read: if request.auth != null;
+      allow create: if isValidCreatorViewEvent();
+      allow update, delete: if false;
+    }
+
     match /blogs/{document} {
       allow read: if true;
       allow create: if request.auth != null &&
@@ -112,7 +153,8 @@ service cloud.firestore {
 
     match /{collectionName}/{document=**} {
       allow read, write: if request.auth != null &&
-        collectionName != 'blogs' && collectionName != 'promotions';
+        collectionName != 'blogs' && collectionName != 'promotions' &&
+        collectionName != 'creatorViewEvents';
     }
   }
 }

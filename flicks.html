@@ -572,9 +572,13 @@
         import { getFirestore, collection, query, where, getDocs, doc, updateDoc, increment, getDoc, arrayUnion, arrayRemove, addDoc, serverTimestamp, setDoc, orderBy, limit, writeBatch, deleteDoc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { db, auth } from "./firebase-config.js";
+        import { createPlaybackWatchTimeTracker } from "./assets/js/watch-time-tracker.js";
+        import { recordCreatorViewEvent } from "./assets/js/creator-view-events.js";
+        import { bindCreatorAvatar, getCreatorProfile } from "./assets/js/creator-avatar-cache.js";
 
         // Start fetching data immediately to speed up load time
         const globalFlicksPromise = getDocs(query(collection(db, "blogs"), where("isFlicker", "==", true)));
+        const flickAuthorById = new Map();
         let flicksGlobalMuted = true; // Track mute state across scroll
         let followingUnsubscribe = null;
         let currentFlicksMode = 'flicks';
@@ -743,6 +747,7 @@
             }
             updateDramaEpisodeActions(slide);
             const updateVideo = () => {
+                video._audienceWatchTimeTracker?.stop();
                 video.pause();
                 video.src = isAd ? item.ad.mediaData : episode.video;
                 video.poster = slide.dataset.thumbnail || '';
@@ -752,6 +757,19 @@
                     : '';
                 video.dataset.episodeIndex = String(itemIndex);
                 video.load();
+                if (!isAd && !slide.dramaPlaylist.isDemo && auth.currentUser) {
+                    const episodeId = episode.id;
+                    const playlistId = slide.dataset.playlistId;
+                    video._audienceWatchTimeTracker = createPlaybackWatchTimeTracker(
+                        video,
+                        seconds => updateDoc(doc(db, 'playlists', playlistId, 'episodes', episodeId), {
+                            audienceWatchSeconds: increment(seconds)
+                        }),
+                        () => slide === activeDramaSlide &&
+                            currentDramaItem(slide)?.kind === 'episode' &&
+                            currentDramaItem(slide).episode.id === episodeId
+                    );
+                }
             };
             const shouldAnimate = direction !== 0 && slide === activeDramaSlide && video.dataset.episodeIndex !== undefined && !video.dataset.transitioning;
             if (!shouldAnimate) {
@@ -1057,6 +1075,7 @@
             avatar.src = playlist.authorPhoto || 'logo.png';
             avatar.alt = '';
             avatar.style.cssText = 'width:46px;height:46px;border-radius:50%;object-fit:cover;border:2px solid #fff;';
+            bindCreatorAvatar(db, avatar, playlist.authorUid, playlist.authorPhoto);
             const authorName = document.createElement('strong');
             authorName.textContent = `@${playlist.authorName || playlist.author || 'User'}`;
             author.append(avatar, authorName);
@@ -1153,6 +1172,16 @@
                     viewedAt: serverTimestamp()
                 });
                 transaction.update(episodeRef, { views: increment(1) });
+                const creatorUid = episode.authorUid || slide.dramaPlaylist.authorUid;
+                if (creatorUid) {
+                    transaction.set(doc(collection(db, 'creatorViewEvents')), {
+                        creatorUid,
+                        contentId: episode.id,
+                        contentType: 'drama',
+                        playlistId: slide.dataset.playlistId,
+                        viewedAt: serverTimestamp()
+                    });
+                }
                 return true;
             }).then(counted => {
                 if (counted) episode.views = (Number(episode.views) || 0) + 1;
@@ -1396,6 +1425,7 @@
             const authorPhoto = document.createElement('img');
             authorPhoto.src = playlist.authorPhoto || 'logo.png';
             authorPhoto.alt = '';
+            bindCreatorAvatar(db, authorPhoto, playlist.authorUid, playlist.authorPhoto);
             const authorName = document.createElement('strong');
             authorName.textContent = `@${playlist.authorName || playlist.author || 'User'}`;
             authorLink.append(authorPhoto, authorName);
@@ -1581,13 +1611,12 @@
             });
             updateDramaEpisodeActions(slide);
             if (window.lucide) window.lucide.createIcons({ root: actions });
-            if (playlist.authorUid && !playlist.authorPhoto) {
+            if (playlist.authorUid) {
                 if (!dramaAuthorCache.has(playlist.authorUid)) {
-                    dramaAuthorCache.set(playlist.authorUid, getDoc(doc(db, 'users', playlist.authorUid)).then(snapshot => snapshot.exists() ? snapshot.data() : null));
+                    dramaAuthorCache.set(playlist.authorUid, getCreatorProfile(db, playlist.authorUid));
                 }
                 dramaAuthorCache.get(playlist.authorUid).then(profile => {
                     if (!profile || !slide.isConnected) return;
-                    authorPhoto.src = profile.photoURL || 'logo.png';
                     authorName.textContent = `@${profile.username || profile.name || playlist.authorName || 'User'}`;
                     playlist.authorPhoto = profile.photoURL || '';
                     playlist.authorName = profile.username || profile.name || playlist.authorName || 'User';
@@ -1797,6 +1826,7 @@
                     // NEW: Filter out flicks from users who have blocked the current user
                     if(data.status !== 'draft' && !isScheduledNotDue && !isUnlisted && !usersWhoBlockedMeSet.has(data.authorUid)) {
                         flicks.push({ id: doc.id, ...data });
+                        flickAuthorById.set(doc.id, data.authorUid || '');
                     }
                 });
 
@@ -1862,7 +1892,7 @@
                         <div class="double-tap-heart" id="dt-heart-${flick.id}"><i data-lucide="heart" class="lucide-fill"></i></div>
                         <div class="overlay">
                             <div class="author-row" style="display: flex; align-items: center; width: 100%; margin-bottom: 12px; pointer-events: auto;">
-                                <img src="${flick.authorPhoto || 'https://via.placeholder.com/45'}" onclick="window.location.href='profile.html?uid=${flick.authorUid}'" style="cursor: pointer; margin-right: 12px; width: 45px; height: 45px; border-radius: 50%; border: 2px solid white; object-fit: cover; box-shadow: 0 2px 5px rgba(0,0,0,0.5);">
+                                <img class="creator-avatar" src="${flick.authorPhoto || 'https://via.placeholder.com/45'}" onclick="window.location.href='profile.html?uid=${flick.authorUid}'" style="cursor: pointer; margin-right: 12px; width: 45px; height: 45px; border-radius: 50%; border: 2px solid white; object-fit: cover; box-shadow: 0 2px 5px rgba(0,0,0,0.5);">
                                 <div style="display: flex; flex-direction: column; justify-content: center; cursor: pointer;" onclick="window.location.href='profile.html?uid=${flick.authorUid}'">
                                     <div style="display: flex; align-items: center;">
                                         <strong style="font-size: 1.05rem; font-weight: bold; color: #fff; text-shadow: 1px 1px 3px rgba(0,0,0,0.9);">@${flick.author}</strong>
@@ -1913,6 +1943,7 @@
                         </div>
                     `;
                     container.appendChild(div);
+                    bindCreatorAvatar(db, div.querySelector('.creator-avatar'), flick.authorUid || flick.userId || flick.uid, flick.authorPhoto);
                 });
 
                 setupScrollObserver();
@@ -1954,7 +1985,7 @@
 
             document.getElementById('flicks-description-content').innerHTML = `
                 <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 15px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 15px;">
-                    <img src="${flick.authorPhoto || 'https://via.placeholder.com/45'}" style="width: 45px; height: 45px; border-radius: 50%; object-fit: cover; border: 2px solid white; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.5);" onclick="window.location.href='profile.html?uid=${flick.authorUid}'">
+                    <img class="creator-avatar" src="${flick.authorPhoto || 'https://via.placeholder.com/45'}" style="width: 45px; height: 45px; border-radius: 50%; object-fit: cover; border: 2px solid white; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,0.5);" onclick="window.location.href='profile.html?uid=${flick.authorUid}'">
                     <div style="cursor: pointer;" onclick="window.location.href='profile.html?uid=${flick.authorUid}'">
                         <strong style="color: #fff; font-size: 1.1rem; text-shadow: 1px 1px 2px rgba(0,0,0,0.8);">@${flick.author}</strong>
                         <div style="color: #ccc; font-size: 0.85rem;">${window.timeAgo(flick.date)}</div>
@@ -1975,6 +2006,7 @@
                     <button style="background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2); color: white; padding: 6px 16px; border-radius: 20px; font-size: 0.85rem; font-weight: bold; cursor: pointer; transition: 0.2s;" onmouseover="this.style.background='rgba(255,255,255,0.2)'" onmouseout="this.style.background='rgba(255,255,255,0.1)'" onclick="event.stopPropagation(); window.useFlickAudio('${flick.id}')">Use</button>
                 </div>
             `;
+            bindCreatorAvatar(db, document.querySelector('#flicks-description-content .creator-avatar'), flick.authorUid || flick.userId || flick.uid, flick.authorPhoto);
 
             panel.style.display = 'flex';
             setTimeout(() => {
@@ -2185,7 +2217,9 @@
                                     let currentViews = parseInt(localStorage.getItem(viewKey) || '0');
                                     if (currentViews < 5) {
                                         localStorage.setItem(viewKey, currentViews + 1);
-                                        updateDoc(doc(db, "blogs", id), { views: increment(1) }).catch(e=>{ console.warn("Failed to increment view count:", e.message); });
+                                        updateDoc(doc(db, "blogs", id), { views: increment(1) })
+                                            .then(() => recordCreatorViewEvent(db, flickAuthorById.get(id), id, 'flick'))
+                                            .catch(e=>{ console.warn("Failed to increment view count or record creator view:", e.message); });
                                         
                                         // Real-time UI update
                                         const viewDisplay = document.getElementById(`view-count-${id}`);
@@ -2208,6 +2242,17 @@
             }, { threshold: 0.6 }); // Play when 60% is visible
 
             videos.forEach(vid => {
+                const flickId = vid.dataset.id;
+                vid._audienceWatchTimeTracker?.stop();
+                vid._audienceWatchTimeTracker = createPlaybackWatchTimeTracker(
+                    vid,
+                    seconds => updateDoc(doc(db, "blogs", flickId), {
+                        audienceWatchSeconds: increment(seconds)
+                    }),
+                    () => !!auth.currentUser &&
+                        currentFlickId === flickId &&
+                        currentFlicksMode === 'flicks'
+                );
                 observer.observe(vid);
                 vid._trimLoopFn = function() {
                     const endTime = parseFloat(vid.getAttribute('data-end')) || vid.duration;

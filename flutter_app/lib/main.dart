@@ -1628,7 +1628,6 @@ class _SearchContentPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final image = blog.primaryImage;
-    final authorPhoto = _creatorAvatarProvider(blog.authorPhoto);
     return Scaffold(
       appBar: AppBar(title: const Text('Content')),
       body: ListView(
@@ -1649,16 +1648,11 @@ class _SearchContentPage extends StatelessWidget {
                   borderRadius: BorderRadius.circular(24),
                   child: Row(
                     children: [
-                      CircleAvatar(
+                      _CreatorAvatar(
+                        creatorUid: blog.authorUid,
+                        fallbackPhoto: blog.authorPhoto,
+                        name: blog.author,
                         radius: 18,
-                        backgroundImage: authorPhoto,
-                        child: authorPhoto == null
-                            ? Text(
-                                blog.author.isEmpty
-                                    ? 'V'
-                                    : blog.author[0].toUpperCase(),
-                              )
-                            : null,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -1810,13 +1804,7 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
     await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
       'photoURL': dataUrl,
     }, SetOptions(merge: true));
-    final blogs = await FirebaseFirestore.instance
-        .collection('blogs')
-        .where('authorUid', isEqualTo: user.uid)
-        .get();
-    await Future.wait(
-      blogs.docs.map((blog) => blog.reference.update({'authorPhoto': dataUrl})),
-    );
+    _updateCreatorPhotoCache(user.uid, dataUrl);
     if (!mounted) return;
     setState(() {
       _profileUserId = user.uid;
@@ -2313,6 +2301,10 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
         .get();
     final snapshot = await profileFuture;
     final postsSnapshot = await postsFuture;
+    _updateCreatorPhotoCache(
+      user.uid,
+      '${snapshot.data()?['photoURL'] ?? user.photoURL ?? ''}',
+    );
     final posts = postsSnapshot.docs.map(BlogRecord.fromDocument).toList();
     return UserProfile.fromDocument(snapshot, user, posts);
   }
@@ -3503,7 +3495,6 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
 
   Widget _livePostCard(BlogRecord blog, {bool showPromoteAction = false}) {
     final media = blog.primaryImage;
-    final authorPhoto = _creatorAvatarProvider(blog.authorPhoto);
     final hasImage = _isImageSource(media);
     final hasVideo = blog.video != null || blog.youtubeUrl != null;
     final isLiked = _likedBlogIds.contains(blog.id) || blog.isLiked;
@@ -3539,16 +3530,11 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                       borderRadius: BorderRadius.circular(24),
                       child: Row(
                         children: [
-                          CircleAvatar(
+                          _CreatorAvatar(
+                            creatorUid: blog.authorUid,
+                            fallbackPhoto: blog.authorPhoto,
+                            name: blog.author,
                             radius: 21,
-                            backgroundImage: authorPhoto,
-                            child: authorPhoto == null
-                                ? Text(
-                                    blog.author.isEmpty
-                                        ? 'V'
-                                        : blog.author[0].toUpperCase(),
-                                  )
-                                : null,
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -3722,7 +3708,6 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
           future: _loadActiveBlogAd(blog.category),
           builder: (context, adSnapshot) {
             final ad = adSnapshot.data;
-            final authorPhoto = _creatorAvatarProvider(blog.authorPhoto);
             return ListView(
               controller: controller,
               padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
@@ -3759,16 +3744,11 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                         borderRadius: BorderRadius.circular(24),
                         child: Row(
                           children: [
-                            CircleAvatar(
+                            _CreatorAvatar(
+                              creatorUid: blog.authorUid,
+                              fallbackPhoto: blog.authorPhoto,
+                              name: blog.author,
                               radius: 18,
-                              backgroundImage: authorPhoto,
-                              child: authorPhoto == null
-                                  ? Text(
-                                      blog.author.isEmpty
-                                          ? 'V'
-                                          : blog.author[0].toUpperCase(),
-                                    )
-                                  : null,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -7999,6 +7979,17 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
             'flicksDramaViews': FieldValue.increment(1),
           });
           transaction.update(episodeRef, {'views': FieldValue.increment(1)});
+          final creatorUid =
+              '${episodeSnapshot.data()?['authorUid'] ?? playlistSnapshot.data()?['authorUid'] ?? ''}';
+          if (creatorUid.isNotEmpty) {
+            transaction.set(firestore.collection('creatorViewEvents').doc(), {
+              'creatorUid': creatorUid,
+              'contentId': episodeId,
+              'contentType': 'drama',
+              'playlistId': widget.playlist.id,
+              'viewedAt': FieldValue.serverTimestamp(),
+            });
+          }
         });
       } on FirebaseException catch (error) {
         debugPrint('Could not record Flicks Drama view: ${error.message}');
@@ -10027,6 +10018,61 @@ class UserProfile {
       email: '${data['email'] ?? user?.email ?? ''}',
     );
   }
+}
+
+final Map<String, Future<String?>> _creatorPhotoRequests = {};
+
+Future<String?> _loadCreatorPhoto(String? creatorUid) {
+  final uid = creatorUid?.trim() ?? '';
+  if (uid.isEmpty) return Future<String?>.value();
+  return _creatorPhotoRequests.putIfAbsent(uid, () async {
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+      final photo = snapshot.data()?['photoURL'];
+      return photo is String && photo.trim().isNotEmpty ? photo.trim() : null;
+    } catch (error) {
+      _creatorPhotoRequests.remove(uid);
+      debugPrint('Could not load current creator photo for $uid: $error');
+      return null;
+    }
+  });
+}
+
+void _updateCreatorPhotoCache(String creatorUid, String photoUrl) {
+  _creatorPhotoRequests[creatorUid] = Future<String?>.value(photoUrl);
+}
+
+class _CreatorAvatar extends StatelessWidget {
+  const _CreatorAvatar({
+    required this.creatorUid,
+    required this.fallbackPhoto,
+    required this.name,
+    required this.radius,
+  });
+
+  final String? creatorUid;
+  final String? fallbackPhoto;
+  final String name;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: _loadCreatorPhoto(creatorUid),
+    builder: (context, snapshot) {
+      final photo = snapshot.data ?? fallbackPhoto;
+      final image = _creatorAvatarProvider(photo);
+      return CircleAvatar(
+        radius: radius,
+        backgroundImage: image,
+        child: image == null
+            ? Text(name.isEmpty ? 'V' : name[0].toUpperCase())
+            : null,
+      );
+    },
+  );
 }
 
 ImageProvider? _creatorAvatarProvider(String? source) {
@@ -15915,12 +15961,25 @@ class _FlickPageState extends State<_FlickPage> {
     if (position < 5 || _countedView) return;
     _countedView = true;
     if (_viewedFlicksThisSession.add(widget.blog.id)) {
-      unawaited(
-        FirebaseFirestore.instance
-            .collection('blogs')
-            .doc(widget.blog.id)
-            .update({'views': FieldValue.increment(1)}),
-      );
+      unawaited(() async {
+        try {
+          final firestore = FirebaseFirestore.instance;
+          await firestore.collection('blogs').doc(widget.blog.id).update({
+            'views': FieldValue.increment(1),
+          });
+          final creatorUid = widget.blog.authorUid;
+          if (creatorUid != null && creatorUid.isNotEmpty) {
+            await firestore.collection('creatorViewEvents').add({
+              'creatorUid': creatorUid,
+              'contentId': widget.blog.id,
+              'contentType': 'flick',
+              'viewedAt': FieldValue.serverTimestamp(),
+            });
+          }
+        } on FirebaseException catch (error) {
+          debugPrint('Could not record Flick view: ${error.message}');
+        }
+      }());
     }
   }
 
@@ -18180,15 +18239,26 @@ class _ViyouVideoPlayerState extends State<ViyouVideoPlayer> {
       if (!widget.video.isFlicker) {
         updates['longVideoViews'] = FieldValue.increment(1);
       }
-      unawaited(
-        FirebaseFirestore.instance
-            .collection('blogs')
-            .doc(widget.video.id)
-            .update(updates)
-            .catchError((Object error) {
-              debugPrint('Video view count update failed: $error');
-            }),
-      );
+      unawaited(() async {
+        try {
+          final firestore = FirebaseFirestore.instance;
+          await firestore
+              .collection('blogs')
+              .doc(widget.video.id)
+              .update(updates);
+          final creatorUid = widget.video.authorUid;
+          if (creatorUid != null && creatorUid.isNotEmpty) {
+            await firestore.collection('creatorViewEvents').add({
+              'creatorUid': creatorUid,
+              'contentId': widget.video.id,
+              'contentType': widget.video.isFlicker ? 'flick' : 'video',
+              'viewedAt': FieldValue.serverTimestamp(),
+            });
+          }
+        } on FirebaseException catch (error) {
+          debugPrint('Could not record video view: ${error.message}');
+        }
+      }());
     }
   }
 
@@ -19464,9 +19534,6 @@ class _ViyouVideoPlayerState extends State<ViyouVideoPlayer> {
                 );
               }
               final isWide = constraints.maxWidth >= 980;
-              final authorPhoto = _creatorAvatarProvider(
-                widget.video.authorPhoto,
-              );
               final mainColumn = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -19491,17 +19558,11 @@ class _ViyouVideoPlayerState extends State<ViyouVideoPlayer> {
                           borderRadius: BorderRadius.circular(24),
                           child: Row(
                             children: [
-                              CircleAvatar(
+                              _CreatorAvatar(
+                                creatorUid: widget.video.authorUid,
+                                fallbackPhoto: widget.video.authorPhoto,
+                                name: widget.video.author,
                                 radius: 18,
-                                backgroundImage: authorPhoto,
-                                child: authorPhoto == null
-                                    ? Text(
-                                        widget.video.author.isEmpty
-                                            ? 'V'
-                                            : widget.video.author[0]
-                                                  .toUpperCase(),
-                                      )
-                                    : null,
                               ),
                               const SizedBox(width: 10),
                               Expanded(

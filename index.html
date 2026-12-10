@@ -488,40 +488,38 @@
 
     <!-- SPA Router View: Search -->
     <div id="view-search" class="page-view">
-        <div class="container" style="padding-top: 20px; max-width: 800px; margin: 0 auto; text-align: left;">
+        <div class="container" style="padding-top: 20px; max-width: 1100px; margin: 0 auto; text-align: left;">
             <div class="search-page-header">
                 <button class="btn-transparent" style="padding: 6px 10px; border-radius: 8px; font-weight: bold; font-size: 0.9rem;" onclick="window.navigateTo('home', event)"><i data-lucide="arrow-left"></i> Back</button>
-                <h2 class="search-page-title" style="margin: 0; color: #f59e0b; white-space: nowrap;">Search Results</h2>
+                <h2 class="search-page-title" style="margin: 0; color: #f59e0b; white-space: nowrap;">Search</h2>
                 <form id="search-page-form" class="search-page-form" role="search">
                     <input type="search" id="search-page-input" placeholder="Search blogs, videos, flicks..." autocomplete="off" aria-label="Search">
                     <button type="submit" aria-label="Search"><i data-lucide="search"></i></button>
                     <div id="search-page-suggestions" class="search-results"></div>
                 </form>
             </div>
-            <div class="search-tabs" style="display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 10px;">
-                <button class="search-tab-btn active" data-tab="all" style="background:none; border:none; color:#fff; padding: 5px 10px; cursor: pointer; border-bottom: 2px solid #f59e0b; font-weight: bold; font-size: 1rem; transition: 0.2s;">All</button>
-                <button class="search-tab-btn" data-tab="accounts" style="background:none; border:none; color:#aaa; padding: 5px 10px; cursor: pointer; font-weight: bold; font-size: 1rem; transition: 0.2s;">Accounts</button>
-                <button class="search-tab-btn" data-tab="content" style="background:none; border:none; color:#aaa; padding: 5px 10px; cursor: pointer; font-weight: bold; font-size: 1rem; transition: 0.2s;">Content</button>
+            <div class="search-filter-row" role="group" aria-label="Search result type">
+                <button class="search-filter-btn active" data-content-filter="all" aria-pressed="true">All</button>
+                <button class="search-filter-btn" data-content-filter="flicks-drama" aria-pressed="false">Flicks Drama</button>
+                <button class="search-filter-btn" data-content-filter="videos" aria-pressed="false">Videos</button>
+                <button class="search-filter-btn" data-content-filter="flicks" aria-pressed="false">Flicks</button>
+                <button class="search-filter-btn" data-content-filter="blogs" aria-pressed="false">Blogs</button>
+                <button class="search-filter-btn" data-content-filter="accounts" aria-pressed="false">Accounts</button>
+                <button id="search-open-filters" class="search-open-filters" type="button" aria-haspopup="dialog" aria-label="Filters and sort"><i data-lucide="sliders-horizontal"></i><span>Filters</span></button>
             </div>
-            <div id="search-content-filters" style="margin-bottom: 18px;">
-                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px;">
-                    <span style="color: #aaa; font-size: 0.85rem; margin-right: 3px;">Type</span>
-                    <button class="search-filter-btn active" data-content-filter="all">All</button>
-                    <button class="search-filter-btn" data-content-filter="blogs">Blogs</button>
-                    <button class="search-filter-btn" data-content-filter="videos">Video</button>
-                    <button class="search-filter-btn" data-content-filter="flicks">Flicks</button>
-                    <button class="search-filter-btn" data-content-filter="flicks-drama">Flicks Drama</button>
+            <dialog id="search-filters-dialog" class="search-filters-dialog" aria-labelledby="search-filters-title">
+                <div class="search-filters-dialog-header">
+                    <h3 id="search-filters-title">Sort results</h3>
+                    <button id="search-close-filters" type="button" aria-label="Close filters">&times;</button>
                 </div>
-                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-                    <span style="color: #aaa; font-size: 0.85rem; margin-right: 3px;">Sort</span>
-                    <button class="search-sort-btn active" data-search-sort="relevance">Relevance</button>
-                    <button class="search-sort-btn" data-search-sort="popular">Most Popular</button>
-                    <button class="search-sort-btn" data-search-sort="recent">Recently Uploaded</button>
+                <div class="search-sort-options" role="group" aria-label="Sort results">
+                    <button class="search-sort-btn active" data-search-sort="relevance" type="button">Relevance</button>
+                    <button class="search-sort-btn" data-search-sort="popular" type="button">Most Popular</button>
+                    <button class="search-sort-btn" data-search-sort="recent" type="button">Recent</button>
                 </div>
-            </div>
-            <div id="search-full-results-container" style="padding-bottom: 30px;">
-                <div id="search-loading" style="text-align: center; color: #aaa; padding: 20px; display: none;"><i data-lucide="loader" class="fa-spin" style="width: 32px; height: 32px; color: #f59e0b;"></i><p>Searching...</p></div>
-            </div>
+            </dialog>
+            <div id="search-loading" style="text-align: center; color: #aaa; padding: 20px; display: none;"><i data-lucide="loader" class="fa-spin" style="width: 32px; height: 32px; color: #f59e0b;"></i><p>Searching...</p></div>
+            <div id="search-full-results-container" style="padding-bottom: 30px;"></div>
             <footer>
                 <p>&copy; Viyou.in Empowering Creators.</p>
             </footer>
@@ -1113,9 +1111,34 @@
         import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
         import { db, auth, storage } from "./firebase-config.js";
         import { syncProfilePhotoReferences } from "./assets/js/profile-photo-sync.js";
+        import { bindCreatorAvatar, getCreatorProfile, updateCreatorPhotoCache } from "./assets/js/creator-avatar-cache.js";
+        import { createActiveWatchTimeTracker, createPlaybackWatchTimeTracker } from "./assets/js/watch-time-tracker.js";
+        import { buildSearchKeywords, tokenizeSearchText } from "./assets/js/search-keywords.js";
+        import { recordCreatorViewEvent } from "./assets/js/creator-view-events.js";
         const getConversationId = (uid1, uid2) => uid1 < uid2 ? `${uid1}_${uid2}` : `${uid2}_${uid1}`;
         const provider = new GoogleAuthProvider();
         let currentUserFollowing = [];
+        let activeBlogReadingTracker = null;
+
+        function stopBlogReadingTimeTracker() {
+            if (!activeBlogReadingTracker) return;
+            activeBlogReadingTracker.stop();
+            activeBlogReadingTracker = null;
+        }
+
+        function startBlogReadingTimeTracker(blog) {
+            stopBlogReadingTimeTracker();
+            if (!auth.currentUser || blog.isFlicker || blog.video || blog.youtubeUrl) return;
+            activeBlogReadingTracker = createActiveWatchTimeTracker(
+                () => !!auth.currentUser &&
+                    !document.hidden &&
+                    window.currentBlogViewId === blog.id &&
+                    document.getElementById('view-blog')?.classList.contains('active'),
+                seconds => updateDoc(doc(db, "blogs", blog.id), {
+                    audienceWatchSeconds: increment(seconds)
+                })
+            );
+        }
 
         async function recordAdImpression(promotionId, creatorBlogId = null, impressionKind = "video") {
             const promotionRef = doc(db, "promotions", promotionId);
@@ -1354,6 +1377,8 @@
         };
 
         window.initWatchView = async function(id) {
+            document.getElementById('custom-video')?._audienceWatchTimeTracker?.stop();
+            window.isPlayingMainVideo = false;
             window.currentWatchBlogId = id;
             const mainContent = document.getElementById('watch-main-content');
             const suggestionsContainer = document.getElementById('watch-suggestions');
@@ -1372,8 +1397,8 @@
                 
                 let isAuthorMonetized = false;
                 try {
-                    const authorDoc = await getDoc(doc(db, "users", blog.authorUid));
-                    if (authorDoc.exists() && authorDoc.data().isMonetized) {
+                    const authorProfile = await getCreatorProfile(db, blog.authorUid);
+                    if (authorProfile?.isMonetized) {
                         isAuthorMonetized = true;
                     }
                 } catch(e) { console.error("Error loading author monetization status:", e); }
@@ -1403,9 +1428,13 @@
                     }
 
                     if (blog.video && !blog.youtubeUrl) {
-                        updateDoc(docRef, { views: increment(1), longVideoViews: increment(1) }).catch(e => { console.warn("Failed to increment views:", e.message); });
+                        updateDoc(docRef, { views: increment(1), longVideoViews: increment(1) })
+                            .then(() => recordCreatorViewEvent(db, blog.authorUid, id, blog.isFlicker ? 'flick' : 'video'))
+                            .catch(e => { console.warn("Failed to increment views or record creator view:", e.message); });
                     } else {
-                        updateDoc(docRef, { views: increment(1) }).catch(e => { console.warn("Failed to increment views:", e.message); });
+                        updateDoc(docRef, { views: increment(1) })
+                            .then(() => recordCreatorViewEvent(db, blog.authorUid, id, blog.isFlicker ? 'flick' : (blog.youtubeUrl ? 'video' : 'blog')))
+                            .catch(e => { console.warn("Failed to increment views or record creator view:", e.message); });
                     }
                 };
 
@@ -1546,7 +1575,7 @@
                         <h1 class="watch-title">${blog.title}</h1>
                         <div class="watch-author-row">
                             <div class="watch-author-info">
-                                <img src="${blog.authorPhoto || 'https://via.placeholder.com/45'}" alt="${blog.author}" onclick="window.navigateTo('profile', event, '${blog.authorUid}')">
+                                <img id="spa-watch-author-avatar" src="${blog.authorPhoto || 'logo.png'}" alt="${blog.author}" onclick="window.navigateTo('profile', event, '${blog.authorUid}')">
                                 <div>
                                     <div style="display: flex; align-items: center;">
                                         <strong style="cursor:pointer; font-size: 1.1rem; color: #fff;" onclick="window.navigateTo('profile', event, '${blog.authorUid}')">${blog.author}</strong>
@@ -1576,10 +1605,27 @@
                     <div class="watch-comments-container" style="margin-top: 30px;"></div>
                 `;
 
+                bindCreatorAvatar(
+                    db,
+                    document.getElementById('spa-watch-author-avatar'),
+                    blog.authorUid || blog.userId || blog.uid,
+                    blog.authorPhoto
+                );
                 
                 // Setup Player Controls
                 const videoElement = document.getElementById('custom-video');
                 if (videoElement) {
+                    const contentVideoUrl = new URL(videoSrc, window.location.href).href;
+                    videoElement._audienceWatchTimeTracker = createPlaybackWatchTimeTracker(
+                        videoElement,
+                        seconds => updateDoc(doc(db, "blogs", id), {
+                            audienceWatchSeconds: increment(seconds)
+                        }),
+                        () => !!auth.currentUser &&
+                            window.currentWatchBlogId === id &&
+                            window.isPlayingMainVideo &&
+                            videoElement.currentSrc === contentVideoUrl
+                    );
                     let activePreRollListeners = [];
                     const playNextVideo = () => {
                         const firstSuggestion = document.querySelector('.watch-suggestion-card');
@@ -2352,6 +2398,7 @@
         // --- SPA ROUTER ENGINE ---
         window.navigateTo = function(page, event, uid = null, replaceHistory = false) {
             if (event) event.preventDefault();
+            if (page !== 'blog') stopBlogReadingTimeTracker();
 
             if (page === 'blog' && !document.getElementById('view-blog').classList.contains('active')) {
                 const homeView = document.getElementById('view-home');
@@ -3685,8 +3732,8 @@
 
         let currentSearchFilter = 'all';
         let currentSearchSort = 'relevance';
-        let currentSearchTab = 'all';
         let fullSearchRequestId = 0;
+        let searchFallbackRecommendations = null;
         window.fullSearchResults = { users: [], content: [], term: '' };
 
         function getSearchItemTimestamp(item) {
@@ -3698,7 +3745,7 @@
         }
 
         function classifySearchContent(data) {
-            if (data.type === 'flicks-drama' || data.category === 'Flicks Drama') return 'flicks-drama';
+            if (data.type === 'flicks-drama' || data.type === 'flicks-drama-building' || data.category === 'Flicks Drama' || data.category === 'Flicks Drama Building') return 'flicks-drama';
             if (data.isFlicker) return 'flicks';
             if (data.video || data.youtubeUrl) return 'videos';
             return 'blogs';
@@ -3707,13 +3754,136 @@
         function getSearchPopularity(item) {
             if (Number.isFinite(item.popularity)) return item.popularity;
             const data = item.data;
-            return Number(data.views || data.totalViews) || 0;
+            return Number(data.views || data.totalViews || data.flicksDramaViews) || 0;
         }
 
         function getSearchLikes(item) {
             if (Number.isFinite(item.popularLikes)) return item.popularLikes;
             const likes = item.data.likes;
             return Array.isArray(likes) ? likes.length : Number(likes) || 0;
+        }
+
+        function getSearchFollowerCount(data) {
+            if (data.followerCountOverride !== undefined && Number.isFinite(Number(data.followerCountOverride))) {
+                return Number(data.followerCountOverride);
+            }
+            return Array.isArray(data.followers) ? data.followers.length : 0;
+        }
+
+        function getSearchFields(data, isUser) {
+            if (isUser) return [data.username, data.usernameLower, data.name, data.nameLower, data.bio];
+            return [
+                data.title, data.name, data.firstEpisodeTitle, data.description, data.summary,
+                data.author, data.authorName, data.category, data.contentCategory, data.keywords, data.tags
+            ];
+        }
+
+        function searchTokenDistance(left, right) {
+            if (left === right) return 0;
+            if (Math.abs(left.length - right.length) > 1) return 2;
+            let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+            for (let row = 1; row <= left.length; row++) {
+                const current = [row];
+                let rowMinimum = row;
+                for (let column = 1; column <= right.length; column++) {
+                    const cost = left[row - 1] === right[column - 1] ? 0 : 1;
+                    current[column] = Math.min(current[column - 1] + 1, previous[column] + 1, previous[column - 1] + cost);
+                    rowMinimum = Math.min(rowMinimum, current[column]);
+                }
+                if (rowMinimum > 1) return 2;
+                previous = current;
+            }
+            return previous[right.length];
+        }
+
+        function scoreSearchMatch(data, term, isUser = false) {
+            const queryText = tokenizeSearchText(term).join(' ');
+            const queryTokens = tokenizeSearchText(term);
+            const fields = getSearchFields(data, isUser).filter(Boolean).map(value => String(value).toLowerCase());
+            const allText = fields.join(' ').toLowerCase();
+            const fieldTokens = tokenizeSearchText(fields.join(' '));
+            if (!queryTokens.length || !fieldTokens.length) return 0;
+            let matchedTokens = 0;
+            let typoMatches = 0;
+            for (const queryToken of queryTokens) {
+                const exact = fieldTokens.includes(queryToken);
+                const prefix = fieldTokens.some(token => token.startsWith(queryToken));
+                const typo = !exact && !prefix && queryToken.length >= 3 &&
+                    fieldTokens.some(token => searchTokenDistance(queryToken, token) <= 1);
+                if (!exact && !prefix && !typo) return 0;
+                matchedTokens++;
+                if (typo) typoMatches++;
+            }
+
+            const username = String(data.usernameLower || data.username || '').toLowerCase();
+            const primaryTitle = String(data.title || data.name || data.firstEpisodeTitle || '').toLowerCase();
+            if (isUser && username === queryText) return 1200;
+            if (primaryTitle === queryText) return 1150;
+            if (primaryTitle.startsWith(queryText)) return 1000;
+            if (allText.includes(queryText)) return 900;
+            if (typoMatches) return 450 - typoMatches * 25;
+            return 700 + matchedTokens;
+        }
+
+        async function fetchSearchCandidates(term, maxResults = 40) {
+            const normalizedTerm = String(term || '').trim().toLowerCase();
+            const firstToken = tokenizeSearchText(normalizedTerm)[0];
+            if (!firstToken) return { users: [], content: [] };
+            const userQueries = [
+                query(collection(db, 'users'), where('usernameLower', '>=', normalizedTerm), where('usernameLower', '<=', normalizedTerm + '\uf8ff'), limit(maxResults)),
+                query(collection(db, 'users'), where('nameLower', '>=', normalizedTerm), where('nameLower', '<=', normalizedTerm + '\uf8ff'), limit(maxResults)),
+                query(collection(db, 'users'), where('searchKeywords', 'array-contains', firstToken), limit(maxResults))
+            ];
+            const blogQueries = [
+                query(collection(db, 'blogs'), where('titleLower', '>=', normalizedTerm), where('titleLower', '<=', normalizedTerm + '\uf8ff'), limit(maxResults)),
+                query(collection(db, 'blogs'), where('searchKeywords', 'array-contains', firstToken), limit(maxResults))
+            ];
+            if (firstToken && !normalizedTerm.includes(' ')) {
+                blogQueries.push(query(collection(db, 'blogs'), where('keywords', 'array-contains', normalizedTerm), limit(maxResults)));
+            }
+            const playlistQueries = [
+                query(collection(db, 'playlists'), where('searchKeywords', 'array-contains', firstToken), limit(maxResults)),
+                query(collection(db, 'playlists'), where('type', '==', 'flicks-drama'), where('visibility', '==', 'public'), where('status', '==', 'published'), limit(maxResults)),
+                query(collection(db, 'playlists'), where('category', '==', 'Flicks Drama'), where('visibility', '==', 'public'), where('status', '==', 'published'), limit(maxResults))
+            ];
+            const snapshots = await Promise.all([
+                ...userQueries.map(searchQuery => getDocs(searchQuery)),
+                ...blogQueries.map(searchQuery => getDocs(searchQuery)),
+                ...playlistQueries.map(searchQuery => getDocs(searchQuery))
+            ]);
+            const userMap = new Map();
+            snapshots.slice(0, userQueries.length).forEach(snapshot => snapshot.forEach(docSnap => {
+                const data = docSnap.data();
+                if (scoreSearchMatch(data, normalizedTerm, true)) userMap.set(docSnap.id, { id: docSnap.id, data, score: scoreSearchMatch(data, normalizedTerm, true) });
+            }));
+
+            const contentMap = new Map();
+            const blogStart = userQueries.length;
+            const playlistStart = blogStart + blogQueries.length;
+            snapshots.slice(blogStart, playlistStart).forEach(snapshot => snapshot.forEach(docSnap => {
+                const data = docSnap.data();
+                if (data.status !== 'published' || (data.visibility && data.visibility !== 'public')) return;
+                const score = scoreSearchMatch(data, normalizedTerm);
+                if (!score) return;
+                contentMap.set(`blog:${docSnap.id}`, { id: docSnap.id, data, kind: classifySearchContent(data), score });
+            }));
+            snapshots.slice(playlistStart).forEach(snapshot => snapshot.forEach(docSnap => {
+                const data = docSnap.data();
+                if (data.status !== 'published' || data.visibility !== 'public') return;
+                const score = scoreSearchMatch(data, normalizedTerm);
+                if (!score) return;
+                contentMap.set(`drama:${docSnap.id}`, { id: docSnap.id, data, kind: 'flicks-drama', score });
+            }));
+
+            const rank = (left, right) => right.score - left.score ||
+                getSearchPopularity(right) - getSearchPopularity(left) ||
+                getSearchLikes(right) - getSearchLikes(left) ||
+                getSearchItemTimestamp(right) - getSearchItemTimestamp(left);
+            return {
+                users: [...userMap.values()].sort((left, right) =>
+                    right.score - left.score || getSearchFollowerCount(right.data) - getSearchFollowerCount(left.data)),
+                content: [...contentMap.values()].sort(rank)
+            };
         }
 
         async function loadDramaSearchPopularity() {
@@ -3730,6 +3900,26 @@
                 item.popularity = views;
                 item.popularLikes = likes;
             }));
+        }
+
+        async function loadSearchFallbackRecommendations() {
+            if (searchFallbackRecommendations) return searchFallbackRecommendations;
+            const [dramaTypeSnap, dramaCategorySnap, usersSnap] = await Promise.all([
+                getDocs(query(collection(db, 'playlists'), where('type', '==', 'flicks-drama'), where('visibility', '==', 'public'), where('status', '==', 'published'), limit(12))),
+                getDocs(query(collection(db, 'playlists'), where('category', '==', 'Flicks Drama'), where('visibility', '==', 'public'), where('status', '==', 'published'), limit(12))),
+                getDocs(query(collection(db, 'users'), limit(20)))
+            ]);
+            const dramas = new Map();
+            [dramaTypeSnap, dramaCategorySnap].forEach(snapshot => snapshot.forEach(docSnap => dramas.set(docSnap.id, {
+                id: docSnap.id, data: docSnap.data(), kind: 'flicks-drama'
+            })));
+            const creators = usersSnap.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() }))
+                .sort((a, b) => getSearchFollowerCount(b.data) - getSearchFollowerCount(a.data)).slice(0, 6);
+            searchFallbackRecommendations = {
+                dramas: [...dramas.values()].sort((a, b) => getSearchPopularity(b) - getSearchPopularity(a)).slice(0, 8),
+                creators
+            };
+            return searchFallbackRecommendations;
         }
 
         function highlightSearchText(element, value, term) {
@@ -3753,120 +3943,214 @@
             element.appendChild(document.createTextNode(text.slice(lastIndex)));
         }
 
+        function openSearchResult(item, event) {
+            if (item.kind === 'flicks-drama') {
+                window.location.href = `flicks.html?dramaPlaylistId=${encodeURIComponent(item.id)}`;
+            } else if (item.kind === 'flicks') {
+                window.location.href = `flicks.html?id=${encodeURIComponent(item.id)}`;
+            } else if (item.kind === 'videos') {
+                window.navigateTo('watch', event, item.id);
+            } else {
+                window.location.href = `index.html?blogId=${encodeURIComponent(item.id)}`;
+            }
+        }
+
+        function createSearchShelf(items, title, recommendation = false) {
+            if (!items.length) return null;
+            const shelf = document.createElement('section');
+            shelf.className = 'search-shelf';
+            const heading = document.createElement('h3');
+            heading.textContent = title;
+            shelf.appendChild(heading);
+            const track = document.createElement('div');
+            track.className = 'search-shelf-track';
+            items.forEach(item => {
+                const data = item.data;
+                const card = document.createElement('article');
+                card.className = 'search-shelf-card';
+                card.tabIndex = 0;
+                const open = event => openSearchResult(item, event);
+                card.addEventListener('click', open);
+                card.addEventListener('keydown', event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        open(event);
+                    }
+                });
+                const thumb = document.createElement('div');
+                thumb.className = 'search-shelf-thumb';
+                const image = document.createElement('img');
+                image.loading = 'lazy';
+                image.alt = '';
+                image.src = data.coverImage || data.thumbnail || data.image || 'logo.png';
+                thumb.appendChild(image);
+                const badge = document.createElement('span');
+                badge.className = 'search-shelf-badge';
+                const episodeCount = Number(data.episodeCount) || 0;
+                badge.textContent = item.kind === 'flicks-drama' && episodeCount
+                    ? `${episodeCount} Episodes`
+                    : item.kind === 'flicks-drama' ? 'Flicks Drama' : 'Flicks';
+                thumb.appendChild(badge);
+                const name = document.createElement('h4');
+                name.textContent = data.name || data.title || data.firstEpisodeTitle || 'Untitled';
+                const byline = document.createElement('p');
+                byline.textContent = data.authorName || data.author || (recommendation ? 'Trending now' : '');
+                card.append(thumb, name, byline);
+                track.appendChild(card);
+            });
+            shelf.appendChild(track);
+            return shelf;
+        }
+
+        function renderSearchAccount(user) {
+            const row = document.createElement('article');
+            row.className = 'search-full-item search-account-card';
+            row.addEventListener('click', event => window.navigateTo('profile', event, user.id));
+            const avatar = document.createElement('img');
+            avatar.src = user.data.photoURL && user.data.photoURL !== 'null' ? user.data.photoURL : 'logo.png';
+            avatar.alt = '';
+            const info = document.createElement('div');
+            info.className = 'search-full-item-info';
+            const name = document.createElement('h4');
+            name.textContent = user.data.name || user.data.username || 'User';
+            const username = document.createElement('p');
+            username.textContent = `@${user.data.username || ''}`;
+            const followers = getSearchFollowerCount(user.data);
+            const count = document.createElement('p');
+            count.textContent = `${followers.toLocaleString()} followers`;
+            info.append(name, username, count);
+            row.append(avatar, info);
+            if (!auth.currentUser || auth.currentUser.uid !== user.id) {
+                const following = (window.currentUserData?.following || []).includes(user.id);
+                const follow = document.createElement('button');
+                follow.type = 'button';
+                follow.className = `search-account-action${following ? ' following' : ''}`;
+                follow.textContent = following ? 'Following' : 'Follow';
+                follow.addEventListener('click', event => {
+                    event.stopPropagation();
+                    window.toggleFollow(user.id);
+                });
+                row.appendChild(follow);
+            }
+            return row;
+        }
+
+        function createSearchVideoCard(item, term) {
+            const data = item.data;
+            const row = document.createElement('article');
+            row.className = 'search-full-item search-video-card';
+            row.tabIndex = 0;
+            const open = event => openSearchResult(item, event);
+            row.addEventListener('click', open);
+            row.addEventListener('keydown', event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    open(event);
+                }
+            });
+            const thumbWrap = document.createElement('div');
+            thumbWrap.className = 'search-video-thumb-wrap';
+            const image = document.createElement('img');
+            image.className = 'content-thumb';
+            image.loading = 'lazy';
+            image.alt = '';
+            let thumbnail = data.coverImage || data.thumbnail || data.image || 'logo.png';
+            if (data.youtubeUrl) {
+                const match = data.youtubeUrl.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?)\/|\S*?[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+                if (match) thumbnail = `https://img.youtube.com/vi/${match[1]}/mqdefault.jpg`;
+            }
+            image.src = thumbnail;
+            thumbWrap.appendChild(image);
+            if (Number(data.duration) > 0) {
+                const duration = document.createElement('span');
+                duration.className = 'search-duration-badge';
+                const seconds = Math.floor(Number(data.duration));
+                duration.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+                thumbWrap.appendChild(duration);
+            }
+            const info = document.createElement('div');
+            info.className = 'search-full-item-info';
+            const title = document.createElement('h4');
+            highlightSearchText(title, data.title || data.name || 'Untitled', term);
+            const meta = document.createElement('p');
+            const timestamp = getSearchItemTimestamp(item);
+            const ago = timestamp ? window.timeAgo(timestamp) : '';
+            const views = Number(data.views || data.totalViews) || 0;
+            meta.textContent = `${views.toLocaleString()} views${ago ? ` • ${ago}` : ''}`;
+            const creator = document.createElement('div');
+            creator.className = 'search-creator-line';
+            const creatorAvatar = document.createElement('img');
+            creatorAvatar.src = data.authorPhoto && data.authorPhoto !== 'null' ? data.authorPhoto : 'logo.png';
+            creatorAvatar.alt = '';
+            bindCreatorAvatar(db, creatorAvatar, data.authorUid || data.userId || data.uid, data.authorPhoto);
+            const creatorName = document.createElement('span');
+            creatorName.textContent = data.author || data.authorName || 'Viyou creator';
+            creator.append(creatorAvatar, creatorName);
+            const description = document.createElement('p');
+            description.textContent = String(data.description || data.content || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+            info.append(title, meta, creator, description);
+            row.append(thumbWrap, info);
+            return row;
+        }
+
         function renderFullSearchResults() {
             const resultsContainer = document.getElementById('search-full-results-container');
             if (!resultsContainer) return;
-            const { users, content, term } = window.fullSearchResults;
-            const now = Date.now();
-            const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
-            let visibleContent = content.filter(item => currentSearchFilter === 'all' || classifySearchContent(item.data) === currentSearchFilter);
-
-            if (currentSearchSort === 'popular') {
-                visibleContent.sort((a, b) => getSearchPopularity(b) - getSearchPopularity(a) || getSearchLikes(b) - getSearchLikes(a) || getSearchItemTimestamp(b) - getSearchItemTimestamp(a));
-            } else if (currentSearchSort === 'recent') {
-                visibleContent.sort((a, b) => {
-                    const aTime = getSearchItemTimestamp(a);
-                    const bTime = getSearchItemTimestamp(b);
-                    const aRecent = aTime >= sevenDaysAgo && aTime <= now;
-                    const bRecent = bTime >= sevenDaysAgo && bTime <= now;
-                    return Number(bRecent) - Number(aRecent) || bTime - aTime;
-                });
-            }
-
+            const { users, content, term, recommendations } = window.fullSearchResults;
+            const visibleUsers = currentSearchFilter === 'all' || currentSearchFilter === 'accounts' ? users : [];
+            const visibleContent = currentSearchFilter === 'accounts'
+                ? []
+                : content.filter(item => currentSearchFilter === 'all' || item.kind === currentSearchFilter);
             resultsContainer.replaceChildren();
-            const usersSection = document.createElement('div');
+
+            const usersSection = document.createElement('section');
             usersSection.className = 'results-section-users';
-            if (users.length) {
+            if (visibleUsers.length) {
                 const heading = document.createElement('h3');
                 heading.textContent = 'Accounts';
-                heading.style.cssText = 'color:#87ceeb; margin-bottom:10px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:5px;';
                 usersSection.appendChild(heading);
-                users.forEach(user => {
-                    const row = document.createElement('div');
-                    row.className = 'search-full-item';
-                    row.onclick = event => window.navigateTo('profile', event, user.id);
-                    const avatar = document.createElement('img');
-                    avatar.src = user.data.photoURL || 'logo.png';
-                    const info = document.createElement('div');
-                    info.className = 'search-full-item-info';
-                    const name = document.createElement('h4');
-                    highlightSearchText(name, user.data.name || 'User', term);
-                    const username = document.createElement('p');
-                    username.textContent = `@${user.data.username || ''}`;
-                    info.append(name, username);
-                    row.append(avatar, info);
-                    usersSection.appendChild(row);
-                });
-            } else {
-                usersSection.style.display = 'none';
+                visibleUsers.slice(0, 5).forEach(user => usersSection.appendChild(renderSearchAccount(user)));
+                resultsContainer.appendChild(usersSection);
             }
-            resultsContainer.appendChild(usersSection);
 
-            const contentSection = document.createElement('div');
-            contentSection.className = 'results-section-content';
-            if (visibleContent.length) {
+            const flicks = visibleContent.filter(item => item.kind === 'flicks');
+            const dramas = visibleContent.filter(item => item.kind === 'flicks-drama');
+            const regularContent = visibleContent.filter(item => item.kind === 'videos' || item.kind === 'blogs');
+            regularContent.forEach(item => resultsContainer.appendChild(createSearchVideoCard(item, term)));
+
+            const flickShelf = createSearchShelf(flicks, 'Flicks');
+            if (flickShelf) resultsContainer.appendChild(flickShelf);
+            const dramaShelf = createSearchShelf(dramas, 'Flicks Drama');
+            if (dramaShelf) resultsContainer.appendChild(dramaShelf);
+
+            if (!users.length && !content.length) {
+                const empty = document.createElement('section');
+                empty.className = 'search-empty-state';
                 const heading = document.createElement('h3');
-                heading.textContent = 'Content';
-                heading.style.cssText = 'color:#87ceeb; margin-top:20px; margin-bottom:10px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:5px;';
-                contentSection.appendChild(heading);
-                visibleContent.forEach(item => {
-                    const data = item.data;
-                    const row = document.createElement('div');
-                    row.className = 'search-full-item';
-                    row.onclick = event => {
-                        if (item.kind === 'flicks-drama') {
-                            window.location.href = `flicks.html?dramaPlaylistId=${encodeURIComponent(item.id)}`;
-                        } else if (data.isFlicker) {
-                            window.location.href = `flicks.html?id=${encodeURIComponent(item.id)}`;
-                        } else if (data.video || data.youtubeUrl) {
-                            window.navigateTo('watch', event, item.id);
-                        } else {
-                            window.location.href = `index.html?blogId=${encodeURIComponent(item.id)}`;
-                        }
-                    };
-                    const image = document.createElement('img');
-                    image.className = 'content-thumb';
-                    let thumbnail = data.coverImage || data.thumbnail || data.image || 'logo.png';
-                    if (data.youtubeUrl) {
-                        const match = data.youtubeUrl.match(/(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?)\/|\S*?[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-                        if (match) thumbnail = `https://img.youtube.com/vi/${match[1]}/mqdefault.jpg`;
+                heading.textContent = `No results found for "${term}"`;
+                const helper = document.createElement('p');
+                helper.textContent = 'Explore what is trending or try a different spelling.';
+                empty.append(heading, helper);
+                if (recommendations) {
+                    const recs = document.createElement('div');
+                    recs.className = 'search-empty-recommendations';
+                    const dramaShelf = createSearchShelf(recommendations.dramas, 'Trending Flicks Drama', true);
+                    if (dramaShelf) recs.appendChild(dramaShelf);
+                    if (recommendations.creators.length) {
+                        const creatorTitle = document.createElement('h3');
+                        creatorTitle.textContent = 'Popular Creators';
+                        recs.appendChild(creatorTitle);
+                        recommendations.creators.forEach(user => recs.appendChild(renderSearchAccount(user)));
                     }
-                    image.src = thumbnail;
-                    const info = document.createElement('div');
-                    info.className = 'search-full-item-info';
-                    const title = document.createElement('h4');
-                    highlightSearchText(title, data.title || data.name || 'Untitled', term);
-                    const typeLabel = document.createElement('span');
-                    typeLabel.textContent = item.kind === 'flicks-drama' ? 'Flicks Drama' : item.kind === 'flicks' ? 'Flicks' : item.kind === 'videos' ? 'Video' : 'Blog';
-                    typeLabel.style.cssText = 'font-size:.68rem; background:#353535; padding:2px 6px; border-radius:10px; vertical-align:middle; margin-left:6px; color:#ddd;';
-                    title.appendChild(typeLabel);
-                    if (item.keywordMatch) {
-                        const keywordBadge = document.createElement('span');
-                        keywordBadge.textContent = 'Tag Match';
-                        keywordBadge.style.cssText = 'font-size:.68rem; background:#6366f1; padding:2px 6px; border-radius:10px; vertical-align:middle; margin-left:5px; color:#fff;';
-                        title.appendChild(keywordBadge);
-                    }
-                    const meta = document.createElement('p');
-                    const timestamp = getSearchItemTimestamp(item);
-                    const dateText = timestamp ? new Date(timestamp).toLocaleDateString() : '';
-                    const author = data.author || data.authorName || '';
-                    const displayedViews = Number.isFinite(item.popularity) ? item.popularity : Number(data.views || data.totalViews) || 0;
-                    meta.textContent = `${author ? `by @${author} • ` : ''}${dateText}${currentSearchSort === 'popular' ? ` • ${displayedViews.toLocaleString()} views` : ''}`;
-                    info.append(title, meta);
-                    row.append(image, info);
-                    contentSection.appendChild(row);
-                });
-            } else {
+                    empty.appendChild(recs);
+                }
+                resultsContainer.appendChild(empty);
+            } else if (!visibleUsers.length && !visibleContent.length) {
                 const empty = document.createElement('div');
-                empty.style.cssText = 'text-align:center; padding:30px; color:#aaa;';
-                empty.textContent = content.length ? 'No content matches this filter.' : `No results found for "${term}".`;
-                contentSection.appendChild(empty);
+                empty.className = 'search-empty-state';
+                empty.textContent = `No ${currentSearchFilter === 'accounts' ? 'accounts' : currentSearchFilter.replace('-', ' ')} found for "${term}".`;
+                resultsContainer.appendChild(empty);
             }
-            resultsContainer.appendChild(contentSection);
-
-            usersSection.style.display = currentSearchTab === 'all' || currentSearchTab === 'accounts' ? '' : 'none';
-            contentSection.style.display = currentSearchTab === 'all' || currentSearchTab === 'content' ? '' : 'none';
-            document.getElementById('search-content-filters').style.display = currentSearchTab === 'accounts' ? 'none' : '';
             if (window.lucide) window.lucide.createIcons();
         }
 
@@ -3874,6 +4158,10 @@
             const resultsContainer = document.getElementById('search-full-results-container');
             const loadingEl = document.getElementById('search-loading');
             const term = String(searchTerm || '').trim().toLowerCase();
+            if (!resultsContainer || !loadingEl) {
+                console.error('Search results container or loading indicator is missing.');
+                return;
+            }
             if (!term) {
                 resultsContainer.innerHTML = '<div style="text-align: center; color: #aaa; padding: 20px;">Please enter a search term.</div>';
                 return;
@@ -3884,129 +4172,90 @@
             document.getElementById('search-page-input').value = searchTerm;
             currentSearchFilter = 'all';
             currentSearchSort = 'relevance';
-            currentSearchTab = 'all';
-            document.querySelectorAll('.search-tab-btn').forEach(btn => {
-                const active = btn.dataset.tab === 'all';
-                btn.style.color = active ? '#fff' : '#aaa';
-                btn.style.borderBottom = active ? '2px solid #f59e0b' : 'none';
+            searchFallbackRecommendations = null;
+            document.querySelectorAll('.search-filter-btn').forEach(btn => {
+                const active = btn.dataset.contentFilter === 'all';
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', String(active));
             });
-            document.querySelectorAll('.search-filter-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.contentFilter === 'all'));
             document.querySelectorAll('.search-sort-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.searchSort === 'relevance'));
+            document.getElementById('search-open-filters')?.classList.remove('active');
             resultsContainer.replaceChildren();
             loadingEl.style.display = 'block';
-            resultsContainer.appendChild(loadingEl);
-
-            const userQuery = query(collection(db, 'users'),
-                where('usernameLower', '>=', term),
-                where('usernameLower', '<=', term + '\uf8ff'),
-                limit(10));
-            const contentQuery = query(collection(db, 'blogs'),
-                where('titleLower', '>=', term),
-                where('titleLower', '<=', term + '\uf8ff'),
-                where('status', '==', 'published'),
-                limit(40));
-            const keywordQuery = !term.includes(' ')
-                ? query(collection(db, 'blogs'), where('keywords', 'array-contains', term), where('status', '==', 'published'), limit(40))
-                : null;
-            const dramaTypeQuery = query(collection(db, 'playlists'),
-                where('type', '==', 'flicks-drama'),
-                where('visibility', '==', 'public'),
-                where('status', '==', 'published'),
-                limit(60));
-            const dramaCategoryQuery = query(collection(db, 'playlists'),
-                where('category', '==', 'Flicks Drama'),
-                where('visibility', '==', 'public'),
-                where('status', '==', 'published'),
-                limit(60));
 
             try {
-                const [userSnap, contentSnap, keywordSnap, dramaTypeSnap, dramaCategorySnap] = await Promise.all([
-                    getDocs(userQuery),
-                    getDocs(contentQuery),
-                    keywordQuery ? getDocs(keywordQuery) : Promise.resolve(null),
-                    getDocs(dramaTypeQuery),
-                    getDocs(dramaCategoryQuery)
-                ]);
+                const matches = await fetchSearchCandidates(term);
                 if (requestId !== fullSearchRequestId) return;
-
-                const users = userSnap.docs.map(docSnap => ({ id: docSnap.id, data: docSnap.data() }));
-                const contentMap = new Map();
-                const addBlog = (docSnap, keywordMatch = false) => {
-                    const data = docSnap.data();
-                    const current = contentMap.get(docSnap.id);
-                    contentMap.set(docSnap.id, {
-                        id: docSnap.id,
-                        data,
-                        kind: classifySearchContent(data),
-                        keywordMatch: keywordMatch || Boolean(current && current.keywordMatch)
-                    });
-                };
-                contentSnap.forEach(docSnap => addBlog(docSnap));
-                if (keywordSnap) keywordSnap.forEach(docSnap => addBlog(docSnap, true));
-                const dramaMap = new Map();
-                [dramaTypeSnap, dramaCategorySnap].forEach(snapshot => {
-                    snapshot.forEach(docSnap => dramaMap.set(docSnap.id, { id: docSnap.id, data: docSnap.data(), kind: 'flicks-drama' }));
-                });
-                dramaMap.forEach(item => {
-                    const data = item.data;
-                    const searchable = [data.name, data.firstEpisodeTitle, data.description].filter(Boolean).join(' ').toLowerCase();
-                    if (searchable.includes(term)) contentMap.set(item.id, item);
-                });
-
-                window.fullSearchResults = { users, content: [...contentMap.values()], term };
-                loadingEl.style.display = 'none';
+                window.fullSearchResults = { ...matches, term };
+                if (!matches.users.length && !matches.content.length) {
+                    const recommendations = await loadSearchFallbackRecommendations();
+                    if (requestId !== fullSearchRequestId) return;
+                    window.fullSearchResults.recommendations = recommendations;
+                }
                 renderFullSearchResults();
             } catch (err) {
                 if (requestId !== fullSearchRequestId) return;
                 console.error('Error fetching full search:', err);
-                loadingEl.style.display = 'none';
                 resultsContainer.innerHTML = '<div style="text-align: center; color: #ff6b6b; padding: 20px;">Error loading search results.</div>';
+            } finally {
+                if (requestId === fullSearchRequestId) loadingEl.style.display = 'none';
             }
         };
 
         document.querySelectorAll('.search-filter-btn').forEach(button => {
             button.addEventListener('click', () => {
                 currentSearchFilter = button.dataset.contentFilter;
-                document.querySelectorAll('.search-filter-btn').forEach(btn => btn.classList.toggle('active', btn === button));
+                document.querySelectorAll('.search-filter-btn').forEach(btn => {
+                    const active = btn === button;
+                    btn.classList.toggle('active', active);
+                    btn.setAttribute('aria-pressed', String(active));
+                });
                 renderFullSearchResults();
             });
         });
 
+        const searchFiltersDialog = document.getElementById('search-filters-dialog');
+        document.getElementById('search-open-filters').addEventListener('click', () => searchFiltersDialog.showModal());
+        document.getElementById('search-close-filters').addEventListener('click', () => searchFiltersDialog.close());
+        searchFiltersDialog.addEventListener('click', event => {
+            if (event.target === searchFiltersDialog) searchFiltersDialog.close();
+        });
         document.querySelectorAll('.search-sort-btn').forEach(button => {
             button.addEventListener('click', async () => {
                 const sort = button.dataset.searchSort;
                 if (sort === 'popular') {
-                    const originalText = button.textContent;
                     button.disabled = true;
-                    button.textContent = 'Loading...';
                     try {
                         await loadDramaSearchPopularity();
                     } catch (error) {
                         console.error('Error loading Flicks Drama popularity:', error);
                         showToast('Could not load Flicks Drama popularity. Please try again.', 'error');
-                        return;
-                    } finally {
                         button.disabled = false;
-                        button.textContent = originalText;
+                        return;
                     }
+                    button.disabled = false;
                 }
                 currentSearchSort = sort;
                 document.querySelectorAll('.search-sort-btn').forEach(btn => btn.classList.toggle('active', btn === button));
+                document.getElementById('search-open-filters').classList.toggle('active', sort !== 'relevance');
+                const recentBoundary = Date.now() - 7 * 24 * 60 * 60 * 1000;
+                let compare;
+                if (sort === 'popular') {
+                    compare = (a, b) => getSearchPopularity(b) - getSearchPopularity(a) || getSearchLikes(b) - getSearchLikes(a) || getSearchItemTimestamp(b) - getSearchItemTimestamp(a);
+                } else if (sort === 'recent') {
+                    compare = (a, b) => getSearchItemTimestamp(b) - getSearchItemTimestamp(a);
+                } else {
+                    compare = (a, b) => b.score - a.score || getSearchPopularity(b) - getSearchPopularity(a) || getSearchLikes(b) - getSearchLikes(a) || getSearchItemTimestamp(b) - getSearchItemTimestamp(a);
+                }
+                window.fullSearchResults.content.sort(compare);
+                if (sort === 'recent') window.fullSearchResults.content.sort((a, b) =>
+                    Number(getSearchItemTimestamp(b) >= recentBoundary) - Number(getSearchItemTimestamp(a) >= recentBoundary) ||
+                    compare(a, b));
+                window.fullSearchResults.users.sort((a, b) => sort === 'popular'
+                    ? getSearchFollowerCount(b.data) - getSearchFollowerCount(a.data)
+                    : sort === 'recent' ? getSearchItemTimestamp(b) - getSearchItemTimestamp(a) : b.score - a.score);
                 renderFullSearchResults();
-            });
-        });
-
-        document.querySelectorAll('.search-tab-btn').forEach(button => {
-            button.addEventListener('click', () => {
-                document.querySelectorAll('.search-tab-btn').forEach(btn => {
-                    btn.style.color = '#aaa';
-                    btn.style.borderBottom = 'none';
-                });
-                button.style.color = '#fff';
-                button.style.borderBottom = '2px solid #f59e0b';
-
-                currentSearchTab = button.getAttribute('data-tab');
-                renderFullSearchResults();
+                searchFiltersDialog.close();
             });
         });
 
@@ -4225,6 +4474,7 @@
             article.className = 'news-card'; article.id = `my-blog-${blog.id}`;
             article.innerHTML = window.buildHomeBlogCardHTML ? window.buildHomeBlogCardHTML(blog, isOwner, auth.currentUser) : 'Error loading HTML';
             content.innerHTML = ''; content.appendChild(article);
+            bindCreatorAvatar(db, article.querySelector('.creator-author-avatar'), blog.authorUid || blog.userId || blog.uid, blog.authorPhoto);
             document.getElementById('my-blogs-list').style.display = 'none';
             document.getElementById('my-blogs-single').style.display = 'block';
             if (window.lucide) window.lucide.createIcons();
@@ -4244,6 +4494,7 @@
             article.className = 'news-card'; article.id = `liked-blog-${blog.id}`;
             article.innerHTML = window.buildBlogCardHTML ? window.buildBlogCardHTML(blog, isOwner, auth.currentUser) : 'Error loading HTML';
             content.innerHTML = ''; content.appendChild(article);
+            bindCreatorAvatar(db, article.querySelector('.creator-author-avatar'), blog.authorUid || blog.userId || blog.uid, blog.authorPhoto);
             window.currentWatchBlog = blog;
             const commentsSec = document.createElement('div');
             commentsSec.className = 'watch-comments-container';
@@ -4362,7 +4613,7 @@
                         currentProfileData.usernameChangeHistory = changeHistory;
                     } else if (!username) { await window.viyouAlert("Unique ID (Username) is required!"); return; }
 
-                    await setDoc(doc(db, "users", auth.currentUser.uid), { name: name, username: username, usernameLower: username.toLowerCase(), bio: bio, photoURL: photoURL, email: auth.currentUser.email, isVerified: isVerified, usernameChangeHistory: currentProfileData.usernameChangeHistory || [] }, { merge: true });
+                    await setDoc(doc(db, "users", auth.currentUser.uid), { name: name, nameLower: name.toLowerCase(), username: username, usernameLower: username.toLowerCase(), searchKeywords: buildSearchKeywords(name, username), bio: bio, photoURL: photoURL, email: auth.currentUser.email, isVerified: isVerified, usernameChangeHistory: currentProfileData.usernameChangeHistory || [] }, { merge: true });
                     window.currentUserData = { ...window.currentUserData, name, username, photoURL, bio, isVerified };
                     syncCachedProfilePhoto(auth.currentUser.uid, photoURL);
                     if (typeof window.renderBlogs === 'function') window.renderBlogs(auth.currentUser);
@@ -6223,8 +6474,12 @@
                     
                     const userProfileRef = doc(db, "users", result.user.uid);
                     const existingProfile = await getDoc(userProfileRef);
+                    const displayName = result.user.displayName || existingProfile.data()?.name || '';
+                    const username = existingProfile.data()?.username || '';
                     const profileUpdate = {
-                        name: result.user.displayName,
+                        name: displayName,
+                        nameLower: displayName.toLowerCase(),
+                        searchKeywords: buildSearchKeywords(displayName, username),
                         email: result.user.email
                     };
                     if (!existingProfile.exists() || !existingProfile.data().photoURL) {
@@ -6410,6 +6665,7 @@
                 window.followStateUnsubscribe = onSnapshot(userDocRef, (snapshot) => {
                     if (!snapshot.exists()) return;
                     const profileData = snapshot.data();
+                    updateCreatorPhotoCache(user.uid, profileData.photoURL);
                     const photoChanged = profileData.photoURL !== window.currentUserData?.photoURL;
                     const following = profileData.following || [];
                     const previousFollowing = currentUserFollowing;
@@ -6486,36 +6742,12 @@
         let homeFeedAuxiliaryRefreshScheduled = false;
         let homeDramaSuggestions = [];
         let homeDramaSuggestionsLoadPromise = null;
+        let homeDramaSuggestionsStatus = 'idle';
         let homeDramaSuggestionSelections = [];
         let homeDramaUsedPlaylistIds = new Set();
         let homeDramaPreviewObservers = [];
         let homeDramaHoveredCard = null;
         let activeHomeDramaPreviewCard = null;
-        const homeDemoDramaPlaylists = [
-            {
-                id: 'demo-flicks-drama-hidden-letter',
-                name: 'The Hidden Letter (Demo)',
-                episodeTitle: 'The Missing Letter',
-                videoFile: 'videoplayback.mp4'
-            },
-            {
-                id: 'demo-flicks-drama-midnight-promise',
-                name: 'Midnight Promise (Demo)',
-                episodeTitle: 'The Last Train',
-                videoFile: 'videoplayback.mp4'
-            }
-        ].map((playlist, index) => ({
-            ...playlist,
-            coverImage: 'logo.png',
-            popularity: 0,
-            createdAtMs: Date.now() - index,
-            firstEpisode: {
-                id: 'demo-episode-1',
-                episodeNumber: 1,
-                title: playlist.episodeTitle,
-                video: new URL(playlist.videoFile, document.baseURI).href
-            }
-        }));
 
         function clearHomeDramaPreviews() {
             if (activeHomeDramaPreviewCard) setHomeDramaPreview(activeHomeDramaPreviewCard, false);
@@ -6525,6 +6757,7 @@
         }
 
         function syncCachedProfilePhoto(userId, photoURL) {
+            updateCreatorPhotoCache(userId, photoURL);
             const cachedBlogs = new Set([
                 ...fetchedBlogs,
                 ...profilePageBlogs,
@@ -6591,16 +6824,17 @@
             homeDramaUsedPlaylistIds.clear();
             updateFeedToggleUI();
 
+            loadHomeDramaSuggestions();
             refreshHomeFeedAfterAuxiliaryLoads();
             loadMainHeadline();
             await loadBlogs(false);
+            refreshHomeDramaSuggestionFeed();
             setupInfiniteScroll(); // Setup scroll observer after auth resolves
 
             // Defer loading of non-critical sections to improve initial load time
             setTimeout(() => {
                 loadTrending();
                 loadFlicks();
-                loadHomeDramaSuggestions();
             }, 1500); // Delay by 1.5 seconds
         }
 
@@ -6612,13 +6846,21 @@
         }
 
         function refreshHomeDramaSuggestionFeed() {
-            if (!document.getElementById('view-home').classList.contains('active')) return;
+            const homeView = document.getElementById('view-home');
+            if (!homeView || !homeView.classList.contains('active') || homeDramaSuggestionsStatus === 'idle') return;
             const grid = document.getElementById('user-blogs-grid');
             if (!grid) return;
             if (fetchedBlogs.length) {
                 const scrollPosition = window.scrollY;
                 window.renderBlogs(auth.currentUser);
                 window.scrollTo(0, scrollPosition);
+                return;
+            }
+            if (grid.querySelector('.home-feed-error')) {
+                if (!grid.querySelector('.drama-suggestion-row')) {
+                    grid.appendChild(createHomeDramaSuggestionRow(0));
+                    if (window.lucide) window.lucide.createIcons();
+                }
                 return;
             }
 
@@ -6631,24 +6873,25 @@
 
         async function loadHomeDramaSuggestions() {
             if (homeDramaSuggestionsLoadPromise) return homeDramaSuggestionsLoadPromise;
+            homeDramaSuggestionsStatus = 'loading';
+            refreshHomeDramaSuggestionFeed();
             homeDramaSuggestionsLoadPromise = (async () => {
                 const playlistMap = new Map();
                 const queries = [
                     query(collection(db, 'playlists'),
                         where('type', '==', 'flicks-drama'),
-                        where('visibility', '==', 'public'),
-                        where('status', '==', 'published'),
                         limit(40)),
                     query(collection(db, 'playlists'),
                         where('category', '==', 'Flicks Drama'),
-                        where('visibility', '==', 'public'),
-                        where('status', '==', 'published'),
                         limit(40))
                 ];
                 const snapshots = await Promise.all(queries.map(getDocs));
                 snapshots.forEach(snapshot => snapshot.forEach(playlistDoc => {
-                    if (currentUserBlocked.includes(playlistDoc.data().authorUid)) return;
-                    playlistMap.set(playlistDoc.id, { id: playlistDoc.id, ...playlistDoc.data() });
+                    const data = playlistDoc.data();
+                    const isPublic = !data.visibility || data.visibility === 'public';
+                    const isPublished = !data.status || data.status === 'published';
+                    if (!isPublic || !isPublished || currentUserBlocked.includes(data.authorUid)) return;
+                    playlistMap.set(playlistDoc.id, { id: playlistDoc.id, ...data });
                 }));
 
                 const playlists = await Promise.all([...playlistMap.values()].map(async playlist => {
@@ -6661,22 +6904,19 @@
                         ...playlist,
                         firstEpisode: episodes.find(episode => episode.video) || null,
                         popularity: episodeViews || Number(playlist.views || playlist.totalViews) || 0,
-                        createdAtMs: getDramaSuggestionTimestamp(playlist.createdAt)
+                        createdAtMs: getDramaSuggestionTimestamp(playlist.lastEpisodeAddedAt || playlist.createdAt)
                     };
                 }));
-                homeDramaSuggestions = [
-                    ...homeDemoDramaPlaylists,
-                    ...playlists.filter(playlist =>
-                        playlist.firstEpisode &&
-                        !homeDemoDramaPlaylists.some(demo => demo.id === playlist.id))
-                ];
+                homeDramaSuggestions = playlists.filter(playlist => playlist.firstEpisode);
+                homeDramaSuggestionsStatus = homeDramaSuggestions.length ? 'ready' : 'empty';
                 homeDramaSuggestionSelections = [];
                 homeDramaUsedPlaylistIds.clear();
                 refreshHomeDramaSuggestionFeed();
             })().catch(error => {
                 homeDramaSuggestionsLoadPromise = null;
                 console.error('Error loading home Flicks Drama suggestions:', error);
-                homeDramaSuggestions = [...homeDemoDramaPlaylists];
+                homeDramaSuggestions = [];
+                homeDramaSuggestionsStatus = 'error';
                 homeDramaSuggestionSelections = [];
                 homeDramaUsedPlaylistIds.clear();
                 refreshHomeDramaSuggestionFeed();
@@ -6690,6 +6930,10 @@
             const sortedPlaylists = [...homeDramaSuggestions].sort((a, b) => isPopularSlot
                 ? b.popularity - a.popularity || b.createdAtMs - a.createdAtMs
                 : b.createdAtMs - a.createdAtMs || b.popularity - a.popularity);
+            if (!sortedPlaylists.length) {
+                homeDramaSuggestionSelections[slotIndex] = { isPopularSlot, playlists: [] };
+                return homeDramaSuggestionSelections[slotIndex];
+            }
             const selected = [];
             const selectedIds = new Set();
 
@@ -6750,9 +6994,9 @@
 
             const heading = document.createElement('h3');
             heading.className = 'drama-suggestion-heading';
-            heading.textContent = selection.isPopularSlot
-                ? 'Popular Flicks Drama'
-                : 'Latest Flicks Drama';
+            heading.textContent = homeDramaSuggestionsStatus === 'loading'
+                ? 'Flicks Drama'
+                : selection.isPopularSlot ? 'Popular Flicks Drama' : 'Latest Flicks Drama';
             const browseLink = document.createElement('a');
             browseLink.href = 'flicks.html?mode=drama';
             browseLink.textContent = 'See all';
@@ -6761,6 +7005,29 @@
 
             const list = document.createElement('div');
             list.className = 'drama-suggestion-list';
+            if (!selection.playlists.length) {
+                const message = document.createElement('p');
+                message.style.cssText = 'color:#aaa;margin:8px 0;';
+                message.textContent = homeDramaSuggestionsStatus === 'loading'
+                    ? 'Loading Flicks Drama suggestions...'
+                    : homeDramaSuggestionsStatus === 'error'
+                        ? 'Could not load suggestions. Please try again.'
+                        : 'No public Flicks Drama playlists are available yet.';
+                list.appendChild(message);
+                if (homeDramaSuggestionsStatus === 'error') {
+                    const retryButton = document.createElement('button');
+                    retryButton.className = 'btn btn-secondary';
+                    retryButton.type = 'button';
+                    retryButton.textContent = 'Retry';
+                    retryButton.addEventListener('click', () => {
+                        homeDramaSuggestionsStatus = 'idle';
+                        homeDramaSuggestionsLoadPromise = null;
+                        homeDramaSuggestionSelections = [];
+                        loadHomeDramaSuggestions();
+                    });
+                    list.appendChild(retryButton);
+                }
+            }
             selection.playlists.forEach(playlist => {
                 const card = document.createElement('a');
                 card.className = 'drama-suggestion-card';
@@ -7035,7 +7302,7 @@
                                 </div>
                             </div>
                             <div style="display: flex; gap: 10px; margin-top: 10px;">
-                                <img src="${authorPhoto}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid #444;" alt="DP">
+                                <img class="creator-avatar" src="${authorPhoto}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid #444;" alt="DP">
                                 <div style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
                                     <h4 class="grid-title-text" style="margin: 0 0 4px 0;">${blog.title}</h4>
                                     <p style="margin: 0; font-size: 0.85rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@${blog.author}</p>
@@ -7044,6 +7311,7 @@
                             </div>
                         `;
                         trendingGrid.appendChild(div);
+                        bindCreatorAvatar(db, div.querySelector('.creator-avatar'), blog.authorUid || blog.userId || blog.uid, authorPhoto);
                     });
                 } else {
                     trendingSection.style.display = 'none';
@@ -7184,6 +7452,7 @@
                         console.error("This error usually means you need to create a composite index in Firestore for the 'category' or 'verified' feed. The error message from Firebase should contain a direct link to create it.");
                     }
                     grid.innerHTML = `<p style="text-align: center; color: #ff6b6b; padding: 20px;">${errorMsg}</p>`;
+                    grid.firstElementChild?.classList.add('home-feed-error');
                 }
                 if(loadMoreContainer) loadMoreContainer.style.display = 'none';
             }
@@ -7600,7 +7869,7 @@
                     ${mediaHtml}
                 </div>
                 <div class="news-card-info" style="display: flex; gap: 12px; padding: 12px 15px 0 15px; flex: 1; box-sizing: border-box;">
-                    <img src="${blog.authorPhoto || 'https://via.placeholder.com/40'}" loading="lazy" decoding="async" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; border: 1px solid #555; flex-shrink: 0;" onclick="window.navigateTo('profile', event, '${blog.authorUid}')">
+                    <img class="creator-author-avatar" src="${blog.authorPhoto || 'https://via.placeholder.com/40'}" loading="lazy" decoding="async" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; border: 1px solid #555; flex-shrink: 0;" onclick="window.navigateTo('profile', event, '${blog.authorUid}')">
                     <div style="flex: 1; min-width: 0;">
                         <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
                             <h3 class="card-title-text" onclick="${targetAction}" style="margin-top: 0;">${renderTextWithMentions(blog.title)}</h3>
@@ -7637,6 +7906,7 @@
         };
 
         window.initBlogView = async function(id) {
+            stopBlogReadingTimeTracker();
             window.currentBlogViewId = id;
             const mainContent = document.getElementById('blog-main-content');
             
@@ -7656,7 +7926,14 @@
                 let currentViews = parseInt(localStorage.getItem(viewKey) || '0');
                 if (currentViews < 5) {
                     localStorage.setItem(viewKey, currentViews + 1);
-                    updateDoc(docRef, { views: increment(1) }).catch(e => { console.warn("Failed to increment view count:", e.message); });
+                    updateDoc(docRef, { views: increment(1) })
+                        .then(() => recordCreatorViewEvent(
+                            db,
+                            blog.authorUid,
+                            id,
+                            blog.isFlicker ? 'flick' : (blog.video || blog.youtubeUrl ? 'video' : 'blog')
+                        ))
+                        .catch(e => { console.warn("Failed to increment view count or record creator view:", e.message); });
                 }
 
                 const isOwner = auth.currentUser && (blog.authorUid === auth.currentUser.uid);
@@ -7671,6 +7948,7 @@
 
                 mainContent.innerHTML = '';
                 mainContent.appendChild(article);
+                bindCreatorAvatar(db, article.querySelector('.creator-author-avatar'), blog.authorUid || blog.userId || blog.uid, blog.authorPhoto);
             const commentsSec = document.createElement('div');
             commentsSec.className = 'watch-comments-container';
             commentsSec.style.marginTop = '30px';
@@ -7679,6 +7957,7 @@
 
                 if (window.lucide) window.lucide.createIcons();
 
+                startBlogReadingTimeTracker(blog);
                 window.loadBlogSuggestions(id, blog.category);
                 window.playBlogAd(id, blog.authorUid, blog.category);
             } catch (err) {
@@ -8137,7 +8416,7 @@
                             <div style="position: absolute; bottom: 8px; right: 8px; background: rgba(0,0,0,0.7); padding: 2px 6px; border-radius: 4px; color: white; font-size: 0.8rem;">${icon}</div>
                         </div>
                         <div style="display: flex; gap: 10px; margin-top: 10px;">
-                            <img src="${authorPhoto}" loading="lazy" decoding="async" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 1px solid #444;" onclick="event.stopPropagation(); window.navigateTo('profile', event, '${blog.authorUid}')" alt="DP">
+                            <img class="creator-avatar" src="${authorPhoto}" loading="lazy" decoding="async" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 1px solid #444;" onclick="event.stopPropagation(); window.navigateTo('profile', event, '${blog.authorUid}')" alt="DP">
                             <div style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
                                 <h4 class="grid-title-text" onclick="${targetAction}" style="margin: 0 0 4px 0; cursor: pointer;">${blog.title || 'Untitled'}</h4>
                                 <p style="margin: 0; font-size: 0.85rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;" onclick="event.stopPropagation(); window.navigateTo('profile', event, '${blog.authorUid}')">@${blog.author || 'User'}</p>
@@ -8146,6 +8425,7 @@
                         </div>
                     `;
                     grid.appendChild(item);
+                    bindCreatorAvatar(db, item.querySelector('.creator-avatar'), blog.authorUid || blog.userId || blog.uid, authorPhoto);
 
                     // --- ADS LOGIC ---
                     if (globalAdConfig && globalAdConfig.showAds && (index + 1) % (globalAdConfig.bannerFrequency || 3) === 0) {
@@ -8311,7 +8591,7 @@
                                     ${(promo.video || promo.youtubeUrl || promo.isFlicker) ? `<div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 3.5rem; color: rgba(255,255,255,0.9); text-shadow: 0 4px 10px rgba(0,0,0,0.5); pointer-events: none; z-index: 2;"><i data-lucide="${promo.isFlicker ? 'zap' : 'play-circle'}" class="lucide-fill"></i></div>` : ''}
                                     </div>
                                     <div class="news-card-info" style="display: flex; gap: 12px; padding: 0 15px; flex: 1; box-sizing: border-box;">
-                                        <img src="${promo.authorPhoto || 'https://via.placeholder.com/40'}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid #8e44ad; cursor: pointer; flex-shrink: 0;" onclick="window.navigateTo('profile', event, '${promo.authorUid}')">
+                                        <img class="creator-avatar" src="${promo.authorPhoto || 'https://via.placeholder.com/40'}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 2px solid #8e44ad; cursor: pointer; flex-shrink: 0;" onclick="window.navigateTo('profile', event, '${promo.authorUid}')">
                                         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column;">
                                             <h3 class="card-title-text" onclick="${targetAction}">${safeTitle}</h3>
                                             <div style="font-size: 0.85rem; color: #aaa; display: flex; align-items: center; gap: 5px;">
@@ -8323,6 +8603,7 @@
                                 `;
                             }
                             grid.appendChild(promoDiv);
+                            bindCreatorAvatar(db, promoDiv.querySelector('.creator-avatar'), promo.authorUid || promo.userId || promo.uid, promo.authorPhoto);
                         }
                     }
 
@@ -8332,7 +8613,7 @@
                     }
                 });
 
-                if (!hasHomeDramaSuggestionRow && homeDramaSuggestions.length > 0) {
+                if (!hasHomeDramaSuggestionRow && homeDramaSuggestionsStatus !== 'idle') {
                     grid.appendChild(createHomeDramaSuggestionRow(0));
                 }
                 if (window.lucide) window.lucide.createIcons();
@@ -9768,147 +10049,96 @@
             }
         });
 
-        // Debounce timer and Cache for faster search
         let searchTimeout = null;
         const searchCache = new Map();
+        let rootSearchRequestId = 0;
 
-        searchInput.addEventListener('input', async (e) => {
-            const term = e.target.value.trim().toLowerCase();
-            
-            // Clear the previous timeout if user is still typing
-            if (searchTimeout) {
-                clearTimeout(searchTimeout);
-            }
-
+        searchInput.addEventListener('input', () => {
+            const term = searchInput.value.trim().toLowerCase();
+            clearTimeout(searchTimeout);
+            const requestId = ++rootSearchRequestId;
             if (term.length < 2) {
                 searchResults.style.display = 'none';
                 return;
             }
-
-            // Delay the search by 400ms (Debouncing)
             searchTimeout = setTimeout(async () => {
-                // Check Cache
                 if (searchCache.has(term)) {
                     renderSearchResults(searchCache.get(term), term);
                     return;
                 }
-
-                searchResults.innerHTML = '<div style="padding: 10px; color: #aaa; text-align: center;"><i class="fa-solid fa-spinner fa-spin"></i> Searching...</div>';
+                searchResults.replaceChildren();
+                const loading = document.createElement('div');
+                loading.className = 'search-result-item';
+                loading.textContent = 'Searching...';
+                searchResults.appendChild(loading);
                 searchResults.style.display = 'block';
-
-                let resultsFound = false;
-                let resultsHTML = '';
-
                 try {
-                    const highlight = (str) => str.replace(new RegExp(`(${term})`, 'gi'), '<span style="color: gold;">$1</span>');
-
-                    // Search users
-                    const userQuery = query(collection(db, "users"), 
-                        where("usernameLower", ">=", term), 
-                        where("usernameLower", "<=", term + "\uf8ff"),
-                        limit(3));
-                    
-
-                    // Search content by Title Prefix
-                    const contentQuery = query(collection(db, "blogs"), 
-                        where("titleLower", ">=", term), 
-                        where("titleLower", "<=", term + "\uf8ff"),
-                        where("status", "==", "published"),
-                        limit(3));
-                    
-                    // Smart Search: Search content by Keywords (Words in the middle of title/content)
-                    let keywordQuery = null;
-                    if (!term.includes(' ')) {
-                        keywordQuery = query(collection(db, "blogs"), 
-                            where("keywords", "array-contains", term),
-                            where("status", "==", "published"),
-                            limit(3));
-                    }
-
-                    // RUN QUERIES IN PARALLEL FOR MAXIMUM SPEED
-                    const [userSnap, contentSnap, keywordSnap] = await Promise.all([
-                        getDocs(userQuery),
-                        getDocs(contentQuery),
-                        keywordQuery ? getDocs(keywordQuery) : Promise.resolve({ empty: true, forEach: () => {} })
-                    ]);
-
-                    if (!userSnap.empty) {
-                        resultsFound = true;
-                        userSnap.forEach(doc => {
-                            const u = doc.data();
-                            const photo = (u.photoURL && u.photoURL !== 'null') ? u.photoURL : 'logo.png';
-                            resultsHTML += `
-                                <div class="search-result-item" onclick="window.navigateTo('profile', null, '${doc.id}')">
-                                    <img src="${photo}" style="width:30px; height:30px; border-radius:50%; object-fit: cover;">
-                                    <div>
-                                        <div style="font-weight:bold; color:white;">${highlight(u.name || '')}</div>
-                                        <div style="font-size:0.8rem; color:#aaa;">@${highlight(u.username || '')}</div>
-                                    </div>
-                                </div>
-                            `;
-                        });
-                    }
-
-                    if (!contentSnap.empty) {
-                        if(resultsFound) resultsHTML += `<hr style="border-color: #444; margin: 5px 0;">`;
-                        resultsFound = true;
-                        contentSnap.forEach(doc => {
-                            const blog = doc.data();
-                            resultsHTML += `
-                                <div class="search-result-item" onclick="${(blog.video || blog.youtubeUrl) ? `window.navigateTo('watch', event, '${doc.id}')` : `window.navigateTo('search', null, '${blog.title.replace(/'/g, "\\'")}')`}">
-                                    <i data-lucide="newspaper" style="color:#ccc; width: 24px; height: 24px; margin-right: 5px;"></i>
-                                    <div>
-                                        <div style="font-weight:bold; color:white;">${highlight(blog.title)}</div>
-                                        <div style="font-size:0.8rem; color:#aaa;">by @${highlight(blog.author || '')}</div>
-                                    </div>
-                                </div>
-                            `;
-                        });
-                    }
-                    
-                        if (!keywordSnap.empty) {
-                            let addedKeywords = false;
-                            keywordSnap.forEach(doc => {
-                                if (!resultsHTML.includes(encodeURIComponent(doc.data().title))) { // Avoid duplicates
-                                    if(resultsFound && !addedKeywords) {
-                                         resultsHTML += `<hr style="border-color: #444; margin: 5px 0;">`;
-                                         addedKeywords = true;
-                                    }
-                                    resultsFound = true;
-                                    const blog = doc.data();
-                                    resultsHTML += `
-                                        <div class="search-result-item" onclick="${(blog.video || blog.youtubeUrl) ? `window.navigateTo('watch', event, '${doc.id}')` : `window.navigateTo('search', null, '${blog.title.replace(/'/g, "\\'")}')`}">
-                                            <i data-lucide="tag" style="color:#0d6efd; width: 24px; height: 24px; margin-right: 5px;"></i>
-                                            <div>
-                                                <div style="font-weight:bold; color:white;">${highlight(blog.title)}</div>
-                                                <div style="font-size:0.8rem; color:#aaa;">by @${highlight(blog.author || '')}</div>
-                                            </div>
-                                        </div>
-                                    `;
-                                }
-                            });
-                        }
-
-                    // Save to Cache
-                    searchCache.set(term, { found: resultsFound, html: resultsHTML });
-                    renderSearchResults(searchCache.get(term), term);
-
+                    const results = await fetchSearchCandidates(term, 6);
+                    if (requestId !== rootSearchRequestId || searchInput.value.trim().toLowerCase() !== term) return;
+                    searchCache.set(term, results);
+                    renderSearchResults(results, term);
                 } catch (error) {
-                    console.error("Search error:", error);
-                    searchResults.innerHTML = '<div style="padding: 10px; color: #ff6b6b; text-align: center;">Error performing search</div>';
+                    console.error('Search suggestions failed:', error);
+                    if (requestId === rootSearchRequestId) {
+                        searchResults.textContent = 'Error performing search';
+                        searchResults.style.display = 'block';
+                    }
                 }
-            }, 400); // Wait 400ms after user stops typing
+            }, 300);
         });
 
-        function renderSearchResults(resultData, term) {
-            searchResults.innerHTML = '';
-            if (resultData.found) {
-                searchResults.innerHTML = resultData.html;
-                searchResults.style.display = 'block';
-            } else {
-                searchResults.innerHTML = `<div style="padding: 10px; color: #aaa; text-align: center;">No results for "${term}"</div>`;
-                searchResults.style.display = 'block';
+        function renderSearchResults(results, term) {
+            searchResults.replaceChildren();
+            const users = (results.users || []).slice(0, 3);
+            const content = (results.content || []).slice(0, 3);
+            users.forEach(user => {
+                const row = document.createElement('div');
+                row.className = 'search-result-item';
+                row.addEventListener('click', () => {
+                    searchResults.style.display = 'none';
+                    window.navigateTo('profile', null, user.id);
+                });
+                const image = document.createElement('img');
+                image.src = user.data.photoURL && user.data.photoURL !== 'null' ? user.data.photoURL : 'logo.png';
+                image.alt = '';
+                image.style.cssText = 'width:30px;height:30px;border-radius:50%;object-fit:cover;';
+                const info = document.createElement('div');
+                const name = document.createElement('strong');
+                name.textContent = user.data.name || user.data.username || 'User';
+                const handle = document.createElement('div');
+                handle.style.cssText = 'font-size:.8rem;color:#aaa;';
+                handle.textContent = `@${user.data.username || ''}`;
+                info.append(name, handle);
+                row.append(image, info);
+                searchResults.appendChild(row);
+            });
+            content.forEach(item => {
+                const row = document.createElement('div');
+                row.className = 'search-result-item';
+                row.addEventListener('click', event => {
+                    searchResults.style.display = 'none';
+                    openSearchResult(item, event);
+                });
+                const icon = document.createElement('i');
+                icon.setAttribute('data-lucide', item.kind === 'flicks-drama' ? 'clapperboard' : item.kind === 'flicks' ? 'zap' : item.kind === 'videos' ? 'video' : 'newspaper');
+                const info = document.createElement('div');
+                const title = document.createElement('strong');
+                title.textContent = item.data.title || item.data.name || item.data.firstEpisodeTitle || 'Untitled';
+                const type = document.createElement('div');
+                type.style.cssText = 'font-size:.8rem;color:#aaa;';
+                type.textContent = item.kind === 'flicks-drama' ? 'Flicks Drama' : item.kind === 'flicks' ? 'Flicks' : item.kind === 'videos' ? 'Video' : 'Blog';
+                info.append(title, type);
+                row.append(icon, info);
+                searchResults.appendChild(row);
+            });
+            if (!users.length && !content.length) {
+                const empty = document.createElement('div');
+                empty.className = 'search-result-item';
+                empty.textContent = `No suggestions for "${term}"`;
+                searchResults.appendChild(empty);
             }
+            if (window.lucide) window.lucide.createIcons({ root: searchResults });
+            searchResults.style.display = 'block';
         }
 
         let searchPageSuggestionTimeout = null;
@@ -9941,7 +10171,7 @@
                 return;
             }
 
-            results.users.forEach(user => {
+            results.users.slice(0, 2).forEach(user => {
                 const row = document.createElement('div');
                 row.className = 'search-result-item';
                 row.onclick = () => {
@@ -9969,23 +10199,15 @@
                 divider.style.cssText = 'border-color:#444; margin:5px 0;';
                 searchPageSuggestions.appendChild(divider);
             }
-            results.content.forEach(item => {
+            results.content.slice(0, 4).forEach(item => {
                 const row = document.createElement('div');
                 row.className = 'search-result-item';
                 row.onclick = event => {
                     searchPageSuggestions.style.display = 'none';
-                    if (item.kind === 'flicks-drama') {
-                        window.location.href = `flicks.html?dramaPlaylistId=${encodeURIComponent(item.id)}`;
-                    } else if (item.kind === 'flicks') {
-                        window.location.href = `flicks.html?id=${encodeURIComponent(item.id)}`;
-                    } else if (item.kind === 'video') {
-                        window.navigateTo('watch', event, item.id);
-                    } else {
-                        window.navigateTo('search', null, item.data.title || term);
-                    }
+                    openSearchResult(item, event);
                 };
                 const icon = document.createElement('i');
-                icon.setAttribute('data-lucide', item.kind === 'flicks-drama' ? 'clapperboard' : item.kind === 'flicks' ? 'zap' : item.kind === 'video' ? 'video' : 'newspaper');
+                icon.setAttribute('data-lucide', item.kind === 'flicks-drama' ? 'clapperboard' : item.kind === 'flicks' ? 'zap' : item.kind === 'videos' ? 'video' : 'newspaper');
                 icon.style.cssText = 'color:#ccc; width:24px; height:24px; margin-right:5px;';
                 const details = document.createElement('div');
                 const title = document.createElement('div');
@@ -9993,7 +10215,7 @@
                 appendSearchPageSuggestionText(title, item.data.title || item.data.firstEpisodeTitle || item.data.name || 'Untitled', term);
                 const subtitle = document.createElement('div');
                 subtitle.style.cssText = 'font-size:.8rem; color:#aaa;';
-                subtitle.textContent = item.kind === 'flicks-drama' ? 'Flicks Drama playlist' : `by @${item.data.author || item.data.authorName || 'creator'}`;
+                subtitle.textContent = item.kind === 'flicks-drama' ? 'Flicks Drama playlist' : item.kind === 'flicks' ? 'Flick' : `by @${item.data.author || item.data.authorName || 'creator'}`;
                 details.append(title, subtitle);
                 row.append(icon, details);
                 searchPageSuggestions.appendChild(row);
@@ -10025,56 +10247,9 @@
                     searchPageSuggestions.style.display = 'block';
 
                     try {
-                        const userQuery = query(collection(db, 'users'),
-                            where('usernameLower', '>=', term),
-                            where('usernameLower', '<=', term + '\uf8ff'),
-                            limit(3));
-                        const titleQuery = query(collection(db, 'blogs'),
-                            where('titleLower', '>=', term),
-                            where('titleLower', '<=', term + '\uf8ff'),
-                            where('status', '==', 'published'),
-                            limit(5));
-                        const keywordQuery = !term.includes(' ')
-                            ? query(collection(db, 'blogs'), where('keywords', 'array-contains', term), where('status', '==', 'published'), limit(5))
-                            : null;
-                        const dramaTypeQuery = query(collection(db, 'playlists'),
-                            where('type', '==', 'flicks-drama'),
-                            where('visibility', '==', 'public'),
-                            where('status', '==', 'published'),
-                            limit(5));
-                        const dramaCategoryQuery = query(collection(db, 'playlists'),
-                            where('category', '==', 'Flicks Drama'),
-                            where('visibility', '==', 'public'),
-                            where('status', '==', 'published'),
-                            limit(5));
-                        const [userSnap, titleSnap, keywordSnap, dramaTypeSnap, dramaCategorySnap] = await Promise.all([
-                            getDocs(userQuery),
-                            getDocs(titleQuery),
-                            keywordQuery ? getDocs(keywordQuery) : Promise.resolve(null),
-                            getDocs(dramaTypeQuery),
-                            getDocs(dramaCategoryQuery)
-                        ]);
+                        const matches = await fetchSearchCandidates(term, 8);
                         if (requestId !== searchPageSuggestionRequestId || searchPageInput.value.trim().toLowerCase() !== term) return;
-
-                        const users = userSnap.docs.map(userDoc => ({ id: userDoc.id, data: userDoc.data() }));
-                        const content = new Map();
-                        const addBlog = blogDoc => {
-                            const data = blogDoc.data();
-                            const kind = data.isFlicker ? 'flicks' : (data.video || data.youtubeUrl) ? 'video' : 'blog';
-                            content.set(`blog:${blogDoc.id}`, { id: blogDoc.id, data, kind });
-                        };
-                        titleSnap.forEach(addBlog);
-                        if (keywordSnap) keywordSnap.forEach(addBlog);
-                        [dramaTypeSnap, dramaCategorySnap].forEach(snapshot => {
-                            snapshot.forEach(playlistDoc => {
-                                const data = playlistDoc.data();
-                                const searchableText = [data.name, data.firstEpisodeTitle, data.description].filter(Boolean).join(' ').toLowerCase();
-                                if (searchableText.includes(term)) {
-                                    content.set(`drama:${playlistDoc.id}`, { id: playlistDoc.id, data, kind: 'flicks-drama' });
-                                }
-                            });
-                        });
-                        const results = { users, content: [...content.values()].slice(0, 7) };
+                        const results = { users: matches.users.slice(0, 2), content: matches.content.slice(0, 4) };
                         searchPageSuggestionCache.set(term, results);
                         renderSearchPageSuggestions(results, term);
                     } catch (error) {
@@ -10088,7 +10263,7 @@
                             searchPageSuggestions.style.display = 'block';
                         }
                     }
-                }, 350);
+                }, 300);
             });
         }
 
@@ -10383,7 +10558,8 @@
             }
             titleDisplay.style.pointerEvents = "auto";
             document.getElementById('flicks-author-name').innerText = "@" + flick.author;
-            document.getElementById('flicks-author-pic').src = (flick.authorPhoto && flick.authorPhoto !== 'null' && flick.authorPhoto !== 'undefined' && flick.authorPhoto !== '') ? flick.authorPhoto : 'logo.png';
+            const flickAuthorPic = document.getElementById('flicks-author-pic');
+            bindCreatorAvatar(db, flickAuthorPic, flick.authorUid || flick.userId || flick.uid, flick.authorPhoto);
             
             document.getElementById('flicks-author-pic').onclick = () => { window.location.href = 'profile.html?uid=' + flick.authorUid; };
             document.getElementById('flicks-author-name').onclick = () => { window.location.href = 'profile.html?uid=' + flick.authorUid; };
@@ -11817,7 +11993,7 @@
                             <button onclick="event.stopPropagation(); window.removeHistoryItem('${blog.id}', this.closest('.yt-grid-item'))" style="position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,0.7); border: none; color: white; border-radius: 50%; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 10; transition: background 0.2s;" onmouseover="this.style.background='rgba(255,0,0,0.8)'" onmouseout="this.style.background='rgba(0,0,0,0.7)'"><i data-lucide="x" style="width: 14px; height: 14px;"></i></button>
                         </div>
                         <div style="display: flex; gap: 10px; margin-top: 10px;">
-                            <img src="${authorPhoto}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 1px solid #444;" onclick="event.stopPropagation(); window.navigateTo('profile', event, '${blog.authorUid}')" alt="DP">
+                            <img class="creator-avatar" src="${authorPhoto}" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; cursor: pointer; flex-shrink: 0; border: 1px solid #444;" onclick="event.stopPropagation(); window.navigateTo('profile', event, '${blog.authorUid}')" alt="DP">
                             <div style="display: flex; flex-direction: column; overflow: hidden; flex: 1;">
                                 <h4 class="grid-title-text" onclick="${targetAction}" style="margin: 0 0 4px 0; cursor: pointer;">${blog.title || 'Untitled'}</h4>
                                 <p style="margin: 0; font-size: 0.85rem; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;" onclick="event.stopPropagation(); window.navigateTo('profile', event, '${blog.authorUid}')">@${blog.author || 'User'}</p>
@@ -11826,6 +12002,7 @@
                         </div>
                     `;
                     historyList.appendChild(item);
+                    bindCreatorAvatar(db, item.querySelector('.creator-avatar'), blog.authorUid || blog.userId || blog.uid, authorPhoto);
                 });
                 if(window.lucide) window.lucide.createIcons();
             } catch (e) {

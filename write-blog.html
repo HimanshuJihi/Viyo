@@ -533,6 +533,7 @@
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
         import { firebaseConfig, storage } from "./firebase-config.js";
+        import { buildSearchKeywords } from "./assets/js/search-keywords.js";
 
 
         const app = initializeApp(firebaseConfig);
@@ -540,6 +541,7 @@
         const auth = getAuth(app);
         let isUserVerified = false;
         let currentPostType = 'blog';
+        let defaultContentCategory = 'Others';
         window.maxUploadSizeMB = 5; // Default max upload size
         window.maxVideoUploadSizeMB = 1;
         window.maxFlickUploadSizeMB = 1;
@@ -779,6 +781,7 @@
             }
 
             currentPostType = type;
+            document.getElementById('category').value = defaultContentCategory;
             blogForm.style.display = '';
             dramaPanel.style.display = 'none';
             flickDramaLinkPanel.style.display = type === 'flick' ? 'block' : 'none';
@@ -995,6 +998,8 @@
                     description: seriesDescription,
                     coverImage,
                     category: 'Flicks Drama Building',
+                    contentCategory: blogData.category || defaultContentCategory,
+                    searchKeywords: buildSearchKeywords(seriesTitle, blogData.title, blogData.category || defaultContentCategory, seriesDescription),
                     visibility: 'public',
                     createdAt: blogData.date,
                     items: [],
@@ -1044,7 +1049,9 @@
                     episodeNumber,
                     title: blogData.title,
                     titleLower: blogData.titleLower,
+                    searchKeywords: buildSearchKeywords(blogData.title, blogData.category, blogData.keywords || []),
                     category: 'Flicks Drama',
+                    contentCategory: blogData.category || defaultContentCategory,
                     type: 'flicks-drama',
                     isDramaEpisode: true,
                     video: blogData.video,
@@ -1083,6 +1090,7 @@
                         firstEpisodeId: existingCount === 0 ? episodeRef.id : playlist.firstEpisodeId || episodeRef.id,
                         firstEpisodeTitle: existingCount === 0 ? blogData.title : playlist.firstEpisodeTitle || blogData.title,
                         lastEpisodeAddedAt: blogData.date,
+                        searchKeywords: buildSearchKeywords(playlist.name, playlist.description, playlist.firstEpisodeTitle, blogData.title),
                         type: isQualified ? 'flicks-drama' : 'flicks-drama-building',
                         category: isQualified ? 'Flicks Drama' : 'Flicks Drama Building',
                         status: isQualified ? 'published' : 'building',
@@ -1111,6 +1119,28 @@
                         <input type="text" id="drama-playlist-title" maxlength="100" required placeholder="Enter your drama playlist title">
                     </div>
                     <div class="form-group">
+                        <label for="drama-content-category">Content Category</label>
+                        <select id="drama-content-category" required>
+                            <option value="Entertainment">Entertainment</option>
+                            <option value="Music">Music</option>
+                            <option value="Vlogs">Vlogs</option>
+                            <option value="Gaming">Gaming</option>
+                            <option value="Education">Education</option>
+                            <option value="Sports">Sports</option>
+                            <option value="News &amp; Politics">News &amp; Politics</option>
+                            <option value="Science &amp; Technology">Science &amp; Technology</option>
+                            <option value="Comedy">Comedy</option>
+                            <option value="Travel &amp; Events">Travel &amp; Events</option>
+                            <option value="Fashion &amp; Beauty">Fashion &amp; Beauty</option>
+                            <option value="Food">Food</option>
+                            <option value="Devotional">Devotional</option>
+                            <option value="Gym &amp; Fitness">Gym &amp; Fitness</option>
+                            <option value="Health">Health</option>
+                            <option value="Podcasts">Podcasts</option>
+                            <option value="Others">Others</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
                         <label for="drama-playlist-thumbnail">Playlist Thumbnail (9:16)</label>
                         <input type="file" id="drama-playlist-thumbnail" accept="image/*" required>
                         <img id="drama-playlist-thumbnail-preview" class="drama-thumbnail-preview" alt="Playlist thumbnail preview">
@@ -1120,6 +1150,7 @@
                         <label for="drama-playlist-description">Playlist Description</label>
                         <textarea id="drama-playlist-description" maxlength="10000" placeholder="Describe this drama playlist"></textarea>
                     </div>`;
+                playlistFields.querySelector('#drama-content-category').value = defaultContentCategory;
                 card.appendChild(playlistFields);
             }
 
@@ -1396,6 +1427,7 @@
                 }
 
                 const authorName = document.getElementById('author').value.trim() || auth.currentUser.displayName || 'User';
+                const contentCategory = document.getElementById('drama-content-category')?.value || defaultContentCategory;
                 const thumbnailPath = `user_thumbnails/${auth.currentUser.uid}/${Date.now()}_${thumbnailFile.name.replace(/[^a-zA-Z0-9.]/g, '') || 'drama-thumbnail'}`;
                 const thumbnailRef = ref(storage, thumbnailPath);
                 const thumbnailUpload = await uploadBytesResumable(thumbnailRef, thumbnailFile, { contentType: thumbnailFile.type || 'image/jpeg' });
@@ -1421,7 +1453,9 @@
                             episodeNumber,
                             title: episode.title,
                             titleLower: episode.title.toLowerCase(),
+                            searchKeywords: buildSearchKeywords(episode.title, contentCategory),
                             category: 'Flicks Drama',
+                            contentCategory,
                             type: 'flicks-drama',
                             isDramaEpisode: true,
                             video: episode.videoUrl,
@@ -1439,7 +1473,9 @@
                     name: playlistTitle,
                     description: playlistDescription,
                     firstEpisodeTitle: uploadedEpisodes[0].title,
+                    searchKeywords: buildSearchKeywords(playlistTitle, uploadedEpisodes[0].title, contentCategory, playlistDescription),
                     category: 'Flicks Drama',
+                    contentCategory,
                     visibility: 'public',
                     status: 'published',
                     createdAt,
@@ -1487,6 +1523,14 @@
                     window.location.href = "profile.html?requireUsername=true";
                     return;
                 }
+                const savedCategory = userDoc.data().defaultContentCategory;
+                defaultContentCategory = Array.from(document.getElementById('category').options)
+                    .some(option => option.value === savedCategory)
+                    ? savedCategory
+                    : 'Others';
+                document.getElementById('category').value = defaultContentCategory;
+                const dramaCategorySelect = document.getElementById('drama-content-category');
+                if (dramaCategorySelect) dramaCategorySelect.value = defaultContentCategory;
                 await loadOwnedFlickDramaSeries(user.uid);
 
                 // Fetch Max Upload Size from Settings
@@ -2212,6 +2256,7 @@
                                 mentionedUids: mentionedUids,
                                 mentionMap: mentionMap,
                                 keywords: keywords, // Add keywords for searching
+                                searchKeywords: buildSearchKeywords(title, category, keywords),
                                 allowAudioRemix: allowAudioRemix
                             };
                             updateData.authorVerified = isUserVerified;
@@ -2282,7 +2327,8 @@
                                 scheduledAt: normalizedScheduledAt,
                                 mentionedUids: mentionedUids,
                                 mentionMap: mentionMap,
-                                keywords: keywords // Add keywords for searching
+                                keywords: keywords, // Add keywords for searching
+                                searchKeywords: buildSearchKeywords(title, category, keywords)
                         };
                         const newBlogRef = doc(collection(db, "blogs"));
                         if (dramaSeriesSelection) {

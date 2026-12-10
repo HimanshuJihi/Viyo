@@ -89,6 +89,7 @@
         <div id="admin-tabs" style="display: none; gap: 10px; margin-bottom: 20px; border-bottom: 1px solid #444; padding-bottom: 15px; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none;">
             <button id="tab-reported" class="admin-tab-btn active"><i data-lucide="flag"></i> Reports</button>
             <button id="tab-monetization" class="admin-tab-btn"><i data-lucide="wallet-cards"></i> Monetization</button>
+            <button id="tab-audience-analytics" class="admin-tab-btn"><i data-lucide="chart-no-axes-column-increasing"></i> Audience Analytics</button>
             <button id="tab-copyright" class="admin-tab-btn"><i data-lucide="copyright"></i> Copyright</button>
             <button id="tab-headlines" class="admin-tab-btn"><i data-lucide="settings-2"></i> Platform Settings</button>
             <button id="tab-vast" class="admin-tab-btn"><i data-lucide="tv"></i> VAST Ads</button>
@@ -172,6 +173,36 @@
                     <h3>Currently Monetized Creators</h3>
                     <button class="btn btn-secondary" onclick="window.loadMonetizedUsers()" style="margin-bottom: 15px;"><i data-lucide="refresh-cw"></i> Refresh List</button>
                     <div id="monetized-users-list" class="scrollable-list">Click refresh to load...</div>
+                </div>
+            </div>
+
+            <div id="section-audience-analytics" style="display: none;">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <div>
+                        <h2 style="margin-bottom: 4px;">Audience Watch Time</h2>
+                        <p style="color: #aaa; margin-top: 0;">Historical views and tracked reading/playback time by category.</p>
+                    </div>
+                    <button class="btn btn-secondary" type="button" onclick="window.loadAudienceWatchAnalytics()"><i data-lucide="refresh-cw"></i> Refresh</button>
+                </div>
+                <p id="audience-watch-analytics-status" role="status" style="color: #aaa;">Historical views load from Firebase; watch time appears where available and is not estimated from views.</p>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+                    <div class="report-card"><h3>Blogs <small id="audience-watch-blogs-total" style="color:#10b981;"></small></h3><div id="audience-watch-blogs" class="scrollable-list">Not loaded.</div></div>
+                    <div class="report-card"><h3>Long Videos <small id="audience-watch-videos-total" style="color:#10b981;"></small></h3><div id="audience-watch-videos" class="scrollable-list">Not loaded.</div></div>
+                    <div class="report-card"><h3>Flicks <small id="audience-watch-flicks-total" style="color:#10b981;"></small></h3><div id="audience-watch-flicks" class="scrollable-list">Not loaded.</div></div>
+                    <div class="report-card"><h3>Flicks Drama <small id="audience-watch-drama-total" style="color:#10b981;"></small></h3><div id="audience-watch-drama" class="scrollable-list">Not loaded.</div></div>
+                </div>
+                <div class="report-card" style="margin-top: 16px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                        <h3 style="margin:0;">Top Creators <small id="audience-top-creators-period-label" style="color:#aaa;">· Lifetime Views</small></h3>
+                        <div role="group" aria-label="Top creators view period" style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button class="btn btn-secondary audience-creator-period" type="button" data-period="lifetime" aria-pressed="true" onclick="window.setAudienceCreatorPeriod('lifetime')">Lifetime</button>
+                            <button class="btn btn-secondary audience-creator-period" type="button" data-period="year" aria-pressed="false" onclick="window.setAudienceCreatorPeriod('year')">Last year</button>
+                            <button class="btn btn-secondary audience-creator-period" type="button" data-period="month" aria-pressed="false" onclick="window.setAudienceCreatorPeriod('month')">Last month</button>
+                            <button class="btn btn-secondary audience-creator-period" type="button" data-period="week" aria-pressed="false" onclick="window.setAudienceCreatorPeriod('week')">Last week</button>
+                        </div>
+                    </div>
+                    <p style="color:#aaa;font-size:.82rem;margin:8px 0 12px;">Date filters use counted views recorded from rollout onward (rolling 365/30/7 days). Lifetime includes historical Firebase totals. Followers show the current count.</p>
+                    <div id="audience-top-creators" class="scrollable-list">Not loaded.</div>
                 </div>
             </div>
 
@@ -594,6 +625,8 @@
         const sectionUsers = document.getElementById('section-users');
         const tabFeedback = document.getElementById('tab-feedback');
         const sectionFeedback = document.getElementById('section-feedback');
+        const tabAudienceAnalytics = document.getElementById('tab-audience-analytics');
+        const sectionAudienceAnalytics = document.getElementById('section-audience-analytics');
 
         window.adminIsSuperAdmin = false;
         window.adminPermissions = {};
@@ -791,6 +824,13 @@
                 if (sectionPaymentSettings) sectionPaymentSettings.style.display = 'none';
             }
         });
+        adminTabs.addEventListener('click', event => {
+            const clickedTab = event.target.closest('.admin-tab-btn');
+            if (clickedTab && clickedTab !== tabAudienceAnalytics) {
+                tabAudienceAnalytics.classList.remove('active');
+                sectionAudienceAnalytics.style.display = 'none';
+            }
+        });
 
         tabUsers.addEventListener('click', () => {
             tabUsers.classList.add('active');
@@ -849,6 +889,291 @@
             window.loadFeedbacks();
         });
 
+        tabAudienceAnalytics.addEventListener('click', () => {
+            document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('#admin-content > div').forEach(section => {
+                section.style.display = 'none';
+            });
+            tabAudienceAnalytics.classList.add('active');
+            sectionAudienceAnalytics.style.display = 'block';
+            window.loadAudienceWatchAnalytics();
+        });
+
+        let audienceAnalyticsLoading = false;
+        let audienceCreatorLifetimeTotals = new Map();
+        let audienceCreatorPeriod = 'lifetime';
+        let audienceCreatorRequestId = 0;
+        const formatAudienceWatchTime = seconds => {
+            const totalSeconds = Math.floor(seconds);
+            const hours = Math.floor(totalSeconds / 3600);
+            const minutes = Math.floor((totalSeconds % 3600) / 60);
+            const remainingSeconds = totalSeconds % 60;
+            if (hours) return `${hours}h ${minutes}m`;
+            if (minutes) return `${minutes}m ${remainingSeconds}s`;
+            return `${remainingSeconds}s`;
+        };
+
+        function renderAudienceWatchList(containerId, totalId, categories) {
+            const container = document.getElementById(containerId);
+            container.replaceChildren();
+            const rows = [...categories.entries()].sort((a, b) => b[1].seconds - a[1].seconds || b[1].views - a[1].views);
+            const totalSeconds = rows.reduce((sum, [, data]) => sum + data.seconds, 0);
+            const totalViews = rows.reduce((sum, [, data]) => sum + data.views, 0);
+            document.getElementById(totalId).textContent = `· ${formatAudienceWatchTime(totalSeconds)} watch time · ${totalViews.toLocaleString()} views`;
+            if (!rows.length) {
+                container.textContent = 'No historical views or watch-time data found.';
+                return;
+            }
+
+            const table = document.createElement('table');
+            table.style.cssText = 'width:100%; border-collapse:collapse; text-align:left;';
+            const header = document.createElement('tr');
+            ['Category', 'Watch time', 'Views', 'Content'].forEach(label => {
+                const th = document.createElement('th');
+                th.textContent = label;
+                th.style.cssText = 'padding:8px; color:#aaa; border-bottom:1px solid #444;';
+                header.appendChild(th);
+            });
+            const thead = document.createElement('thead');
+            thead.appendChild(header);
+            const tbody = document.createElement('tbody');
+            rows.forEach(([category, data]) => {
+                const row = document.createElement('tr');
+                [category, formatAudienceWatchTime(data.seconds), data.views.toLocaleString(), data.contentCount.toLocaleString()].forEach(value => {
+                    const cell = document.createElement('td');
+                    cell.textContent = value;
+                    cell.style.cssText = 'padding:8px; color:#eee; border-bottom:1px solid rgba(255,255,255,.08);';
+                    row.appendChild(cell);
+                });
+                tbody.appendChild(row);
+            });
+            table.append(thead, tbody);
+            container.appendChild(table);
+        }
+
+        async function renderAudienceTopCreators(creators, period, requestId) {
+            const container = document.getElementById('audience-top-creators');
+            const topCreators = [...creators.entries()]
+                .map(([uid, data]) => ({ uid, ...data }))
+                .sort((a, b) => b.views - a.views)
+                .slice(0, 10);
+            const periodLabel = document.getElementById('audience-top-creators-period-label');
+            const periodLabels = {
+                lifetime: '· Lifetime Views',
+                year: '· Last 365 Days',
+                month: '· Last 30 Days',
+                week: '· Last 7 Days'
+            };
+            periodLabel.textContent = periodLabels[period] || periodLabels.lifetime;
+            if (!topCreators.length) {
+                if (requestId === audienceCreatorRequestId) {
+                    container.textContent = period === 'lifetime'
+                        ? 'No historical creator views found.'
+                        : 'No counted views are available for this period yet.';
+                }
+                return;
+            }
+
+            const profiles = await Promise.all(topCreators.map(async creator => {
+                const profileSnapshot = await getDoc(doc(db, 'users', creator.uid));
+                const profile = profileSnapshot.exists() ? profileSnapshot.data() : {};
+                const followers = Array.isArray(profile.followers) ? profile.followers.length : 0;
+                const followersCount = profile.followerCountOverride !== undefined
+                    ? Number(profile.followerCountOverride) || 0
+                    : followers;
+                return { ...creator, profile, followersCount };
+            }));
+            if (requestId !== audienceCreatorRequestId) return;
+            container.replaceChildren();
+            const list = document.createElement('div');
+            list.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+            profiles.forEach((creator, index) => {
+                const row = document.createElement('div');
+                row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:10px;border-bottom:1px solid rgba(255,255,255,.08);';
+                const avatar = document.createElement('img');
+                avatar.src = creator.profile.photoURL || creator.photoURL || 'logo.png';
+                avatar.alt = '';
+                avatar.loading = 'lazy';
+                avatar.style.cssText = 'width:44px;height:44px;flex:0 0 44px;border-radius:50%;object-fit:cover;';
+                const info = document.createElement('div');
+                info.style.cssText = 'min-width:0;flex:1;';
+                const name = document.createElement('strong');
+                name.textContent = `${index + 1}. ${creator.profile.name || creator.name || 'Creator'}`;
+                const username = document.createElement('div');
+                username.style.cssText = 'color:#aaa;font-size:.85rem;';
+                username.textContent = creator.profile.username ? `@${creator.profile.username}` : '';
+                info.append(name, username);
+                const metrics = document.createElement('div');
+                metrics.style.cssText = 'display:flex;flex-direction:column;align-items:flex-end;gap:3px;white-space:nowrap;';
+                const views = document.createElement('strong');
+                views.textContent = `${creator.views.toLocaleString()} views`;
+                views.style.color = '#10b981';
+                const followers = document.createElement('span');
+                followers.textContent = `${creator.followersCount.toLocaleString()} followers`;
+                followers.style.cssText = 'color:#aaa;font-size:.82rem;';
+                metrics.append(views, followers);
+                row.append(avatar, info, metrics);
+                list.appendChild(row);
+            });
+            container.appendChild(list);
+        }
+
+        window.setAudienceCreatorPeriod = async function(period) {
+            const ranges = { year: 365, month: 30, week: 7 };
+            if (period !== 'lifetime' && !ranges[period]) return;
+            audienceCreatorPeriod = period;
+            const requestId = ++audienceCreatorRequestId;
+            document.querySelectorAll('.audience-creator-period').forEach(button => {
+                const selected = button.dataset.period === period;
+                button.setAttribute('aria-pressed', String(selected));
+                button.style.borderColor = selected ? '#10b981' : '';
+                button.style.color = selected ? '#10b981' : '';
+            });
+            const container = document.getElementById('audience-top-creators');
+            container.textContent = period === 'lifetime'
+                ? 'Loading lifetime creator views...'
+                : 'Loading period creator views...';
+
+            try {
+                let creators = audienceCreatorLifetimeTotals;
+                if (period !== 'lifetime') {
+                    const cutoff = new Date(Date.now() - ranges[period] * 24 * 60 * 60 * 1000);
+                    const events = await getDocs(query(
+                        collection(db, 'creatorViewEvents'),
+                        where('viewedAt', '>=', cutoff)
+                    ));
+                    creators = new Map();
+                    events.forEach(eventDoc => {
+                        const event = eventDoc.data();
+                        const uid = event.creatorUid;
+                        if (!uid) return;
+                        const current = creators.get(uid) || { name: '', photoURL: '', views: 0 };
+                        current.views += 1;
+                        creators.set(uid, current);
+                    });
+                }
+                if (requestId === audienceCreatorRequestId) {
+                    await renderAudienceTopCreators(creators, period, requestId);
+                }
+            } catch (error) {
+                console.error('Unable to load top creators for the selected period:', error);
+                if (requestId === audienceCreatorRequestId) {
+                    container.textContent = 'Could not load Top Creators for this period. Please retry.';
+                }
+            }
+        };
+
+        window.loadAudienceWatchAnalytics = async function() {
+            if (audienceAnalyticsLoading) return;
+            if (!window.adminIsSuperAdmin && !window.adminPermissions.canAccessAudienceAnalytics) {
+                showToast('You do not have permission to view audience analytics.', 'error');
+                return;
+            }
+            audienceAnalyticsLoading = true;
+            const status = document.getElementById('audience-watch-analytics-status');
+            status.textContent = 'Loading historical views and watch-time data from Firebase...';
+            const categoryTotals = {
+                blogs: new Map(),
+                videos: new Map(),
+                flicks: new Map(),
+                drama: new Map()
+            };
+            const creatorTotals = new Map();
+            const addContentMetrics = (type, category, seconds, views) => {
+                const amount = Number(seconds) || 0;
+                const viewCount = Number(views) || 0;
+                if ((!Number.isFinite(amount) || amount <= 0) && (!Number.isFinite(viewCount) || viewCount <= 0)) return;
+                const normalizedCategory = String(category || 'Others').trim() || 'Others';
+                const current = categoryTotals[type].get(normalizedCategory) || { seconds: 0, views: 0, contentCount: 0 };
+                current.seconds += Number.isFinite(amount) && amount > 0 ? amount : 0;
+                current.views += Number.isFinite(viewCount) && viewCount > 0 ? viewCount : 0;
+                current.contentCount += 1;
+                categoryTotals[type].set(normalizedCategory, current);
+            };
+            const addCreatorViews = (uid, name, photoURL, views) => {
+                const viewCount = Number(views) || 0;
+                if (!uid || !Number.isFinite(viewCount) || viewCount <= 0) return;
+                const current = creatorTotals.get(uid) || { name: '', photoURL: '', views: 0 };
+                current.name = current.name || name || '';
+                current.photoURL = current.photoURL || photoURL || '';
+                current.views += viewCount;
+                creatorTotals.set(uid, current);
+            };
+
+            try {
+                const [blogsSnapshot, playlistsSnapshot] = await Promise.all([
+                    getDocs(collection(db, 'blogs')),
+                    getDocs(collection(db, 'playlists'))
+                ]);
+                blogsSnapshot.forEach(blogDoc => {
+                    const blog = blogDoc.data();
+                    if (blog.status === 'draft') return;
+                    const type = blog.isFlicker
+                        ? 'flicks'
+                        : (blog.video || blog.youtubeUrl ? 'videos' : 'blogs');
+                    const views = type === 'videos' && blog.longVideoViews !== undefined
+                        ? blog.longVideoViews
+                        : (blog.views || blog.totalViews);
+                    addContentMetrics(type, blog.category, blog.audienceWatchSeconds, views);
+                    addCreatorViews(blog.authorUid, blog.author || blog.authorName, blog.authorPhoto, views);
+                });
+
+                const dramaPlaylists = playlistsSnapshot.docs
+                    .map(playlistDoc => ({ id: playlistDoc.id, ...playlistDoc.data() }))
+                    .filter(playlist =>
+                        playlist.type === 'flicks-drama' ||
+                        playlist.type === 'flicks-drama-building' ||
+                        playlist.category === 'Flicks Drama' ||
+                        playlist.category === 'Flicks Drama Building'
+                    );
+                const episodeSnapshots = await Promise.all(dramaPlaylists.map(playlist =>
+                    getDocs(collection(db, 'playlists', playlist.id, 'episodes'))
+                ));
+                episodeSnapshots.forEach((episodesSnapshot, playlistIndex) => {
+                    const playlist = dramaPlaylists[playlistIndex];
+                    let episodeViews = 0;
+                    episodesSnapshot.forEach(episodeDoc => {
+                        const episode = episodeDoc.data();
+                        const views = Number(episode.views) || 0;
+                        episodeViews += views;
+                        const legacyCategory = episode.category && episode.category !== 'Flicks Drama'
+                            ? episode.category
+                            : null;
+                        addContentMetrics(
+                            'drama',
+                            episode.contentCategory || playlist.contentCategory || legacyCategory,
+                            episode.audienceWatchSeconds,
+                            views
+                        );
+                        addCreatorViews(
+                            episode.authorUid || playlist.authorUid,
+                            episode.authorName || playlist.authorName || playlist.author,
+                            episode.authorPhoto || playlist.authorPhoto,
+                            views
+                        );
+                    });
+                    if (episodeViews <= 0) {
+                        const playlistViews = Number(playlist.views || playlist.totalViews || playlist.flicksDramaViews) || 0;
+                        addContentMetrics('drama', playlist.contentCategory, playlist.audienceWatchSeconds, playlistViews);
+                        addCreatorViews(playlist.authorUid, playlist.authorName || playlist.author, playlist.authorPhoto, playlistViews);
+                    }
+                });
+
+                renderAudienceWatchList('audience-watch-blogs', 'audience-watch-blogs-total', categoryTotals.blogs);
+                renderAudienceWatchList('audience-watch-videos', 'audience-watch-videos-total', categoryTotals.videos);
+                renderAudienceWatchList('audience-watch-flicks', 'audience-watch-flicks-total', categoryTotals.flicks);
+                renderAudienceWatchList('audience-watch-drama', 'audience-watch-drama-total', categoryTotals.drama);
+                audienceCreatorLifetimeTotals = creatorTotals;
+                await window.setAudienceCreatorPeriod(audienceCreatorPeriod);
+                status.textContent = 'Historical views are loaded from Firebase. Watch time is shown only where tracked; it is not estimated from views.';
+            } catch (error) {
+                console.error('Unable to load audience watch-time analytics:', error);
+                status.textContent = 'Could not load audience analytics. Please retry.';
+            } finally {
+                audienceAnalyticsLoading = false;
+            }
+        };
+
         onAuthStateChanged(auth, async (user) => {
             if (user) {
                 const adminEmails = ["nshuhima246@gmail.com", "manahoo09@zohomail.in", "himanshusainiaggarwal@gmail.com", "viyoudotin@gmail.com"];
@@ -900,6 +1225,7 @@
                         document.getElementById('tab-headlines').style.display = 'block';
                         document.getElementById('tab-vast').style.display = 'block';
                         document.getElementById('tab-promotions').style.display = 'block';
+                        tabAudienceAnalytics.style.display = 'block';
                         document.getElementById('tab-users').style.display = 'block';
                         document.getElementById('tab-team').style.display = 'block';
                         document.getElementById('tab-feedback').style.display = 'block';
@@ -917,6 +1243,7 @@
                         if (!permissions.canAccessHeadlines) { document.getElementById('tab-headlines').remove(); sectionHeadlines.remove(); }
                         if (!permissions.canAccessVast) { document.getElementById('tab-vast').remove(); sectionVast.remove(); }
                         if (!permissions.canAccessPromotions) { document.getElementById('tab-promotions').remove(); sectionPromotions.remove(); }
+                        if (!permissions.canAccessAudienceAnalytics) { tabAudienceAnalytics.remove(); sectionAudienceAnalytics.remove(); }
                         if (!permissions.canAccessUsers) { document.getElementById('tab-users').remove(); sectionUsers.remove(); }
                         if (!permissions.canAccessFeedbacks) { document.getElementById('tab-feedback').remove(); sectionFeedback.remove(); }
                         document.getElementById('tab-team').remove();
@@ -1079,6 +1406,10 @@
                         Monetization
                     </label>
                     <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                        <input type="checkbox" id="perm-audience-analytics" ${perms.canAccessAudienceAnalytics ? 'checked' : ''} style="width: 18px; height: 18px;">
+                        Audience Analytics
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
                         <input type="checkbox" id="perm-copyright" ${perms.canAccessCopyright ? 'checked' : ''} style="width: 18px; height: 18px;">
                         Copyright Claims
                     </label>
@@ -1115,6 +1446,7 @@
             const perms = {
                 canAccessReported: document.getElementById('perm-reported').checked,
                 canAccessMonetization: document.getElementById('perm-monetization').checked,
+                canAccessAudienceAnalytics: document.getElementById('perm-audience-analytics').checked,
                 canAccessCopyright: document.getElementById('perm-copyright').checked,
                 canAccessHeadlines: document.getElementById('perm-headlines').checked,
                 canAccessVast: document.getElementById('perm-vast').checked,
