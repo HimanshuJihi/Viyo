@@ -22,6 +22,14 @@
         .admin-theme-menu { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 3000; min-width: 190px; padding: 8px; background: #1e1e1e; border: 1px solid #555; border-radius: 10px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); }
         .admin-theme-menu.show { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; animation: admin-theme-menu-in 0.18s ease-out; }
         .admin-theme-menu button { min-height: 36px; padding: 6px 8px; border: 1px solid #555; border-radius: 7px; color: #fff; cursor: pointer; font-weight: 600; }
+        .admin-users-table-wrap { max-height: 520px; overflow: auto; }
+        .admin-users-grid { display: grid; grid-template-columns: minmax(190px, 1.3fr) minmax(140px, 1fr) minmax(210px, 1.4fr) minmax(100px, .7fr) minmax(100px, .6fr); gap: 12px; align-items: center; min-width: 840px; padding: 12px; }
+        .admin-users-header { position: sticky; top: 0; z-index: 1; background: #20242a; color: #aaa; font-size: .82rem; font-weight: 700; text-transform: uppercase; }
+        .admin-user-row { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,.1); transition: background .15s ease; }
+        .admin-user-row:hover, .admin-user-row:focus-visible { background: rgba(135,206,235,.12); outline: none; }
+        .admin-user-search-suggestions { position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 20; max-height: 280px; overflow-y: auto; padding: 5px; background: #20242a; border: 1px solid #555; border-radius: 7px; box-shadow: 0 8px 20px rgba(0,0,0,.4); }
+        .admin-user-search-suggestion { display: block; width: 100%; padding: 9px 10px; text-align: left; color: #eee; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
+        .admin-user-search-suggestion:hover, .admin-user-search-suggestion:focus-visible { background: rgba(135,206,235,.15); outline: none; }
         @keyframes admin-theme-menu-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
         body.aurora-mode { background: radial-gradient(circle at top right, #075985, #042f35 48%, #06151d); color: #ccfbf1; }
         body.forest-mode { background: radial-gradient(circle at top left, #365314, #14251a 52%, #07110c); color: #ecfccb; }
@@ -93,9 +101,9 @@
 
         <div id="admin-content" style="display: none;">
 
-            <!-- Reported Blogs Section -->
+            <!-- Content Reports Section -->
             <div id="section-reported">
-                <h2>Reported Blogs <span style="float: right; background: #dc3545; color: #fff; padding: 2px 12px; border-radius: 20px; font-size: 1rem;">Total: <span id="report-count">0</span></span></h2>
+                <h2>Content Reports <span style="float: right; background: #dc3545; color: #fff; padding: 2px 12px; border-radius: 20px; font-size: 1rem;">Total: <span id="report-count">0</span></span></h2>
                 
                 <!-- Content Moderation Card -->
                 <div class="report-card" style="border-color: #ff0050; margin-bottom: 20px;">
@@ -354,9 +362,32 @@
                 <div class="report-card">
                     <h3>Total Registered Users</h3>
                     <p id="total-users-count" style="font-size: 2.5rem; font-weight: bold; color: #87ceeb; margin: 10px 0;">...</p>
-                    <button class="btn btn-secondary" onclick="window.loadUserStats()"><i data-lucide="refresh-cw"></i> Refresh Count</button>
-                    </div>
+                    <button class="btn btn-secondary" onclick="window.refreshUsers()"><i data-lucide="refresh-cw"></i> Refresh Users</button>
                 </div>
+                <div class="report-card">
+                    <h3>Registered Users</h3>
+                    <div style="display:flex; gap:10px; margin-bottom:15px; flex-wrap:wrap;">
+                        <div style="position:relative; flex:1; min-width:220px;">
+                            <input id="admin-user-search-input" type="search" autocomplete="off" placeholder="Search by Viyou ID or Firebase UID" aria-label="Search users by Viyou ID or Firebase UID" oninput="window.suggestAdminUsers()" onkeydown="if(event.key === 'Enter') window.searchAdminUsers()" style="width:100%; box-sizing:border-box; padding:10px; border-radius:6px; background:#222; color:#fff; border:1px solid #555;">
+                            <div id="admin-user-search-suggestions" class="admin-user-search-suggestions" role="listbox" aria-label="Matching users" hidden></div>
+                        </div>
+                        <button class="btn btn-secondary" type="button" onclick="window.searchAdminUsers()"><i data-lucide="search"></i> Search</button>
+                    </div>
+                    <div class="admin-users-table-wrap">
+                        <div class="admin-users-grid admin-users-header" aria-hidden="true">
+                            <span>Unique ID / UID</span>
+                            <span>Name</span>
+                            <span>Email</span>
+                            <span>Followers</span>
+                            <span>Posts</span>
+                        </div>
+                        <div id="admin-users-list" aria-live="polite">
+                            <p style="color: #aaa;">Click Refresh Users to load the list.</p>
+                        </div>
+                    </div>
+                    <button id="load-more-users-btn" class="btn btn-secondary" onclick="window.loadMoreUsers()" style="display: none; margin-top: 15px;">Load More Users</button>
+                </div>
+            </div>
 
             <!-- User Feedback Section -->
             <div id="section-feedback" style="display: none;">
@@ -435,6 +466,26 @@
             appId: "1:97740586242:web:1bbc3f0c6bf4c85850561b",
             measurementId: "G-H3TLWST161"
         };
+
+        const VIYOU_SITE_URL = 'https://viyou.in/';
+
+        function getPromotionTargetUrl(targetUrl) {
+            if (typeof targetUrl !== 'string' || !targetUrl.trim()) return '';
+            try {
+                const resolvedUrl = new URL(targetUrl.trim(), VIYOU_SITE_URL);
+                if (resolvedUrl.protocol === 'http:' || resolvedUrl.protocol === 'https:') {
+                    return resolvedUrl.href;
+                }
+                console.warn('Ignoring unsupported promotion target URL protocol:', resolvedUrl.protocol);
+            } catch (error) {
+                console.warn('Unable to resolve promotion target URL:', error.message);
+            }
+            return '';
+        }
+
+        function getUserProfileUrl(uid) {
+            return `${VIYOU_SITE_URL}?view=profile&uid=${encodeURIComponent(uid)}`;
+        }
 
         const app = initializeApp(firebaseConfig);
         const analytics = getAnalytics(app);
@@ -587,6 +638,7 @@
             sectionUsers.style.display = 'none';
             sectionTeam.style.display = 'none';
             sectionFeedback.style.display = 'none';
+            loadReports();
         });
 
         tabMonetization.addEventListener('click', () => {
@@ -608,6 +660,7 @@
             sectionUsers.style.display = 'none';
             sectionTeam.style.display = 'none';
             sectionFeedback.style.display = 'none';
+            loadMonetizationSettings();
             window.loadMonetizationStats();
             window.loadPayoutRequests();
             window.loadMonetizedUsers();
@@ -655,6 +708,8 @@
             sectionUsers.style.display = 'none';
             sectionFeedback.style.display = 'none';
             window.loadHeadlines();
+            window.loadGeneralSettings();
+            window.loadBadWords();
         });
 
         tabVast.addEventListener('click', () => {
@@ -756,7 +811,7 @@
             sectionTeam.style.display = 'none';
             sectionPromotions.style.display = 'none';
             sectionFeedback.style.display = 'none';
-            window.loadUserStats();
+            window.refreshUsers();
         });
 
         const sectionTeam = document.getElementById('section-team');
@@ -781,7 +836,7 @@
             sectionPromotions.style.display = 'none';
             sectionUsers.style.display = 'none';
             sectionFeedback.style.display = 'none';
-            window.loadUserStats();
+            window.loadTeamMembers();
         });
 
         tabFeedback.addEventListener('click', () => {
@@ -796,7 +851,7 @@
 
         onAuthStateChanged(auth, async (user) => {
             if (user) {
-                const adminEmails = ["nshuhima246@gmail.com", "manahoo09@zohomail.in", "himanshusainiaggarwal@gmail.com"];
+                const adminEmails = ["nshuhima246@gmail.com", "manahoo09@zohomail.in", "himanshusainiaggarwal@gmail.com", "viyoudotin@gmail.com"];
                 let isSuperAdmin = false;
                 let isAbsoluteSuperAdmin = false;
                 let isTeamMember = false;
@@ -805,6 +860,27 @@
                 if (user.emailVerified && user.email && adminEmails.includes(user.email.toLowerCase())) {
                     isSuperAdmin = true;
                     isAbsoluteSuperAdmin = true;
+                }
+
+                if (!isSuperAdmin) {
+                    try {
+                        const userDoc = await getDoc(doc(db, "users", user.uid));
+                        if (userDoc.exists()) {
+                            const userData = userDoc.data();
+                            permissions = userData.adminPermissions || {};
+                            isTeamMember = userData.isTeamMember === true || userData.adminPermissions != null;
+                        }
+                    } catch (e) {
+                        console.error("Error loading admin permissions:", e);
+                        adminContent.style.display = 'none';
+                        adminTabs.style.display = 'none';
+                        authMessage.style.display = 'block';
+                        authStatus.textContent = 'Unable to verify admin access. Please try again.';
+                        loginForm.style.display = 'none';
+                        googleLoginButton.style.display = 'none';
+                        signOutButton.style.display = 'inline-block';
+                        return;
+                    }
                 }
 
                 if (isSuperAdmin || isTeamMember) {
@@ -872,27 +948,7 @@
                     // Show Global Search
                     document.getElementById('admin-search-container').style.display = 'block';
 
-                    // Preload all lists so they are globally searchable immediately
-                    // Preload all lists so they are globally searchable immediately and UI can be rendered
-                    loadReports();
-                    // Preload stats for the two new sections
-                    if (isSuperAdmin || permissions.canAccessMonetization) window.loadMonetizationStats();
-                    if (isSuperAdmin || permissions.canAccessPromotions) window.loadPromotionStats();
-
-                    loadMonetizationSettings();
-                    window.loadHeadlines();
-                    window.loadVastSettings();
-                    window.loadGeneralSettings();
-                    window.loadBadWords();
-                    window.loadMonetizedUsers();
-                    window.loadPayoutRequests();
-                    window.loadCopyrightClaims();
-                    window.loadPromoSettings();
-                    window.loadPromoRequests();
-                    window.loadPromoHistory();
-                    window.loadLivePromotions();
-                    if (isSuperAdmin) window.loadTeamMembers(); // Load team members only for super admin
-                    window.loadUserStats();
+                    if (isSuperAdmin) loadReports();
                 } else {
                     adminHeaderSignOutButton.style.display = 'none';
                     authMessage.style.display = 'block';
@@ -1178,6 +1234,13 @@
             }
         };
 
+        let lastVisibleUser = null;
+        let isLoadingUsers = false;
+        let hasMoreUsers = true;
+        let adminUserSearchDebounce = null;
+        let adminUserSearchRequestId = 0;
+        const ADMIN_USER_PAGE_SIZE = 25;
+
         window.loadUserStats = async () => {
             const userCountEl = document.getElementById('total-users-count');
             userCountEl.innerText = 'Loading...';
@@ -1188,6 +1251,247 @@
             } catch (e) {
                 console.error("Error fetching user count:", e);
                 userCountEl.innerText = 'Error';
+            }
+        };
+
+        window.refreshUsers = async () => {
+            if (isLoadingUsers) return;
+            if (adminUserSearchDebounce) clearTimeout(adminUserSearchDebounce);
+            adminUserSearchRequestId++;
+            lastVisibleUser = null;
+            hasMoreUsers = true;
+            document.getElementById('admin-user-search-input').value = '';
+            document.getElementById('admin-user-search-suggestions').hidden = true;
+            const listDiv = document.getElementById('admin-users-list');
+            listDiv.innerHTML = '<p style="color:#aaa;">Loading users...</p>';
+            document.getElementById('load-more-users-btn').style.display = 'none';
+            await Promise.all([window.loadUserStats(), window.loadUsersList()]);
+        };
+
+        function renderAdminUserRows(users, append = false) {
+            const listDiv = document.getElementById('admin-users-list');
+            if (!append) listDiv.replaceChildren();
+            if (!users.length && !append) {
+                listDiv.innerHTML = '<p style="color:#aaa;">No users found.</p>';
+                return;
+            }
+
+            const postCountCells = new Map();
+            users.forEach(user => {
+                const followers = Array.isArray(user.data.followers) ? user.data.followers.length : 0;
+                const followerOverride = Number(user.data.followerCountOverride);
+                const followersCount = user.data.followerCountOverride !== undefined &&
+                    Number.isFinite(followerOverride) ? followerOverride : followers;
+                const profileLink = document.createElement('a');
+                profileLink.className = 'admin-users-grid admin-user-row';
+                profileLink.href = getUserProfileUrl(user.id);
+                profileLink.target = '_self';
+                profileLink.setAttribute('aria-label', `Open profile for ${user.data.name || user.data.username || 'user'}`);
+
+                const idCell = document.createElement('span');
+                const username = document.createElement('strong');
+                username.style.color = '#87ceeb';
+                username.textContent = user.data.username ? `@${user.data.username}` : 'No username';
+                const uid = document.createElement('small');
+                uid.style.cssText = 'display:block; color:#999; margin-top:4px; overflow-wrap:anywhere;';
+                uid.textContent = user.id;
+                idCell.append(username, uid);
+
+                const nameCell = document.createElement('span');
+                nameCell.textContent = user.data.name || 'Unnamed user';
+                const emailCell = document.createElement('span');
+                emailCell.style.overflowWrap = 'anywhere';
+                emailCell.textContent = user.data.email || 'No email';
+                const followersCell = document.createElement('span');
+                followersCell.textContent = followersCount.toLocaleString();
+                const postsCell = document.createElement('span');
+                postsCell.textContent = 'Loading...';
+                postCountCells.set(user.id, postsCell);
+
+                profileLink.append(idCell, nameCell, emailCell, followersCell, postsCell);
+                listDiv.appendChild(profileLink);
+            });
+            if (users.length) {
+                setTimeout(() => loadAdminUserPostCounts(users, postCountCells), 0);
+            }
+        }
+
+        async function loadAdminUserPostCounts(users, postCountCells) {
+            const results = await Promise.allSettled(users.map(user => getCountFromServer(query(
+                collection(db, 'blogs'),
+                where('authorUid', '==', user.id),
+                where('status', '!=', 'draft')
+            ))));
+            let failedCount = 0;
+            results.forEach((result, index) => {
+                const countCell = postCountCells.get(users[index].id);
+                if (!countCell || !countCell.isConnected) return;
+                if (result.status === 'fulfilled') {
+                    countCell.textContent = result.value.data().count.toLocaleString();
+                } else {
+                    failedCount++;
+                    countCell.textContent = 'Unavailable';
+                    console.error(`Error fetching post count for user ${users[index].id}:`, result.reason);
+                }
+            });
+            if (failedCount) {
+                showToast(`Could not load post counts for ${failedCount} user${failedCount === 1 ? '' : 's'}.`, 'error');
+            }
+        }
+
+        window.loadUsersList = async () => {
+            if (isLoadingUsers || !hasMoreUsers) return;
+            isLoadingUsers = true;
+            const listDiv = document.getElementById('admin-users-list');
+            const loadMoreButton = document.getElementById('load-more-users-btn');
+            loadMoreButton.disabled = true;
+            if (!lastVisibleUser) listDiv.innerHTML = '<p style="color:#aaa;">Loading users...</p>';
+
+            try {
+                const appendingUsers = Boolean(lastVisibleUser);
+                const userConstraints = [];
+                if (lastVisibleUser) userConstraints.push(startAfter(lastVisibleUser));
+                userConstraints.push(limit(ADMIN_USER_PAGE_SIZE));
+                const usersSnapshot = await getDocs(query(collection(db, 'users'), ...userConstraints));
+                if (usersSnapshot.empty && !lastVisibleUser) {
+                    listDiv.innerHTML = '<p style="color:#aaa;">No users found.</p>';
+                    hasMoreUsers = false;
+                    return;
+                }
+
+                lastVisibleUser = usersSnapshot.docs[usersSnapshot.docs.length - 1] || lastVisibleUser;
+                hasMoreUsers = usersSnapshot.size === ADMIN_USER_PAGE_SIZE;
+                const users = usersSnapshot.docs.map(userDoc => ({
+                    id: userDoc.id,
+                    data: userDoc.data()
+                }));
+                renderAdminUserRows(users, appendingUsers);
+                loadMoreButton.style.display = hasMoreUsers ? 'inline-block' : 'none';
+            } catch (error) {
+                console.error('Error loading admin users:', error);
+                if (!lastVisibleUser) {
+                    listDiv.innerHTML = '<p style="color:#ff6b6b;">Unable to load users. Please try again.</p>';
+                } else {
+                    showToast('Unable to load more users.', 'error');
+                }
+            } finally {
+                isLoadingUsers = false;
+                loadMoreButton.disabled = false;
+            }
+        };
+
+        window.loadMoreUsers = () => window.loadUsersList();
+
+        window.suggestAdminUsers = () => {
+            const input = document.getElementById('admin-user-search-input');
+            const suggestions = document.getElementById('admin-user-search-suggestions');
+            const searchTerm = input.value.trim().replace(/^@/, '').toLowerCase();
+            const requestId = ++adminUserSearchRequestId;
+            if (adminUserSearchDebounce) clearTimeout(adminUserSearchDebounce);
+            if (searchTerm.length < 2) {
+                suggestions.hidden = true;
+                suggestions.replaceChildren();
+                return;
+            }
+
+            adminUserSearchDebounce = setTimeout(async () => {
+                suggestions.hidden = false;
+                suggestions.innerHTML = '<div style="padding:9px 10px; color:#aaa;">Searching users...</div>';
+                try {
+                    const usersSnapshot = await getDocs(query(
+                        collection(db, 'users'),
+                        where('usernameLower', '>=', searchTerm),
+                        where('usernameLower', '<=', `${searchTerm}\uf8ff`),
+                        limit(6)
+                    ));
+                    if (requestId !== adminUserSearchRequestId) return;
+                    suggestions.replaceChildren();
+                    if (usersSnapshot.empty) {
+                        suggestions.innerHTML = '<div style="padding:9px 10px; color:#aaa;">No matching users.</div>';
+                        return;
+                    }
+
+                    usersSnapshot.forEach(userDoc => {
+                        const userData = userDoc.data();
+                        const option = document.createElement('button');
+                        option.type = 'button';
+                        option.className = 'admin-user-search-suggestion';
+                        option.setAttribute('role', 'option');
+                        option.textContent = `${userData.username ? `@${userData.username}` : userDoc.id}  ·  ${userData.name || 'Unnamed user'}`;
+                        option.addEventListener('mousedown', event => event.preventDefault());
+                        option.addEventListener('click', () => {
+                            input.value = userData.username ? `@${userData.username}` : userDoc.id;
+                            suggestions.hidden = true;
+                            window.searchAdminUsers(userDoc.id);
+                        });
+                        suggestions.appendChild(option);
+                    });
+                } catch (error) {
+                    if (requestId !== adminUserSearchRequestId) return;
+                    console.error('Error loading admin user search suggestions:', error);
+                    suggestions.innerHTML = '<div style="padding:9px 10px; color:#ff6b6b;">Suggestions could not be loaded.</div>';
+                }
+            }, 250);
+        };
+
+        document.getElementById('admin-user-search-input').addEventListener('blur', () => {
+            setTimeout(() => {
+                const suggestions = document.getElementById('admin-user-search-suggestions');
+                if (!suggestions.contains(document.activeElement)) suggestions.hidden = true;
+            }, 120);
+        });
+
+        window.searchAdminUsers = async (exactUid = null) => {
+            if (isLoadingUsers) return;
+            if (adminUserSearchDebounce) clearTimeout(adminUserSearchDebounce);
+            adminUserSearchRequestId++;
+            const searchTerm = document.getElementById('admin-user-search-input').value.trim().replace(/^@/, '');
+            if (!searchTerm && !exactUid) {
+                await window.refreshUsers();
+                return;
+            }
+
+            isLoadingUsers = true;
+            hasMoreUsers = false;
+            lastVisibleUser = null;
+            const listDiv = document.getElementById('admin-users-list');
+            const loadMoreButton = document.getElementById('load-more-users-btn');
+            listDiv.innerHTML = '<p style="color:#aaa;">Searching users...</p>';
+            loadMoreButton.style.display = 'none';
+            try {
+                const normalizedId = searchTerm.toLowerCase();
+                const searchTasks = [];
+                if (!exactUid) {
+                    searchTasks.push(getDocs(query(
+                        collection(db, 'users'),
+                        where('usernameLower', '>=', normalizedId),
+                        where('usernameLower', '<=', `${normalizedId}\uf8ff`),
+                        limit(ADMIN_USER_PAGE_SIZE)
+                    )));
+                }
+                if (exactUid || !searchTerm.includes('/')) {
+                    searchTasks.push(getDoc(doc(db, 'users', exactUid || searchTerm)));
+                }
+                const results = await Promise.all(searchTasks);
+                const usersById = new Map();
+                results.forEach(result => {
+                    if (typeof result.exists === 'function') {
+                        if (result.exists()) usersById.set(result.id, { id: result.id, data: result.data() });
+                    } else {
+                        result.forEach(userDoc => usersById.set(userDoc.id, {
+                            id: userDoc.id,
+                            data: userDoc.data()
+                        }));
+                    }
+                });
+                renderAdminUserRows([...usersById.values()]);
+            } catch (error) {
+                console.error('Error searching admin users:', error);
+                listDiv.innerHTML = '<p style="color:#ff6b6b;">Unable to search users. Please try again.</p>';
+            } finally {
+                isLoadingUsers = false;
+                loadMoreButton.disabled = false;
+                document.getElementById('admin-user-search-suggestions').hidden = true;
             }
         };
 
@@ -1291,60 +1595,138 @@
             reportsList.innerHTML = '<p>Loading reports...</p>';
             try {
                 const reportsSnapshot = await getDocs(collection(db, "reports"));
-            const countEl = document.getElementById('report-count');
-            if (countEl) countEl.innerText = reportsSnapshot.size;
+                const countEl = document.getElementById('report-count');
+                if (countEl) countEl.innerText = reportsSnapshot.size;
 
                 if (reportsSnapshot.empty) {
                     reportsList.innerHTML = '<p>No active reports.</p>';
                     return;
                 }
 
-                reportsList.innerHTML = ''; // Clear loading message
-
-                for (const reportDoc of reportsSnapshot.docs) {
+                const reportCards = await Promise.all(reportsSnapshot.docs.map(async reportDoc => {
                     const report = reportDoc.data();
+                    const declaredType = String(report.contentType || '').toLowerCase();
+                    const isDramaReport = declaredType.startsWith('flicks-drama') ||
+                        (typeof report.playlistId === 'string' && typeof report.episodeId === 'string');
+                    let contentType = isDramaReport ? 'Flicks Drama Episode'
+                        : declaredType === 'flicks' ? 'Flicks'
+                        : declaredType === 'video' ? 'Video'
+                        : declaredType === 'blog' ? 'Blog'
+                        : 'Content';
+                    let contentId = report.contentId || report.blogId || '';
+                    let content = null;
+                    let playlist = null;
+                    let episode = null;
 
-                    // Prevent crash if a report is missing a blogId
-                    if (!report.blogId) {
-                        console.warn("Skipping invalid report (missing blogId):", reportDoc.id);
-                        continue;
+                    if (isDramaReport && report.playlistId && report.episodeId) {
+                        const [playlistSnap, episodeSnap] = await Promise.all([
+                            getDoc(doc(db, 'playlists', report.playlistId)),
+                            getDoc(doc(db, 'playlists', report.playlistId, 'episodes', report.episodeId))
+                        ]);
+                        playlist = playlistSnap.exists() ? playlistSnap.data() : null;
+                        episode = episodeSnap.exists() ? episodeSnap.data() : null;
+                        contentId = report.episodeId;
+                    } else if (contentId) {
+                        const contentSnap = await getDoc(doc(db, 'blogs', contentId));
+                        if (contentSnap.exists()) {
+                            content = contentSnap.data();
+                            if (!['flicks', 'video', 'blog'].includes(declaredType)) {
+                                contentType = content.isFlicker ? 'Flicks'
+                                    : content.video || content.youtubeUrl ? 'Video'
+                                    : 'Blog';
+                            }
+                        }
                     }
-
-                    const blogDoc = await getDoc(doc(db, "blogs", report.blogId));
 
                     const card = document.createElement('div');
                     card.className = 'report-card';
                     card.id = `report-${reportDoc.id}`;
+                    const title = document.createElement('h3');
+                    const targetTitle = isDramaReport
+                        ? `${episode?.title || `EP.${episode?.episodeNumber || ''}`} · ${playlist?.name || 'Flicks Drama playlist'}`
+                        : content?.title || `${contentType} not found`;
+                    title.textContent = targetTitle;
+                    card.appendChild(title);
 
-                    if (blogDoc.exists()) {
-                        const blog = blogDoc.data();
-                        const safeAuthor = blog.author ? blog.author.replace(/'/g, "\\'").replace(/"/g, "&quot;") : 'Unknown';
-                        card.innerHTML = `
-                            <h3>${blog.title}</h3>
-                            <p><strong>Author:</strong> ${blog.author} ${blog.authorVerified ? '<span style="color: #1da1f2;" title="Verified">✔</span>' : ''}</p>
-                            <p><strong>Report Reason:</strong> ${report.reason.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>
-                            <p><strong>Reported by UID:</strong> ${report.reporterUid}</p>
-                            <p><strong>Date:</strong> ${new Date(report.date).toLocaleString()}</p>
-                            <div>
-                                <a href="index.html?blogId=${report.blogId}" target="_blank" class="btn">View Blog</a>
-                                <button class="btn btn-danger" onclick="window.deleteBlog('${report.blogId}', '${reportDoc.id}')">Delete Blog & Report</button>
-                                <button class="btn btn-secondary" onclick="window.dismissReport('${reportDoc.id}')">Dismiss Report</button>
-                                <button class="btn btn-danger" style="background-color: #8b0000; margin-top: 10px;" onclick="window.banUser('${blog.authorUid || ''}', '${safeAuthor}')">Ban User</button>
-                                <button class="btn btn-secondary" style="background-color: #198754; margin-top: 10px;" onclick="window.unbanUser('${blog.authorUid || ''}', '${safeAuthor}')">Unban User</button>
-                            </div>
-                        `;
+                    const addDetail = (label, value) => {
+                        const line = document.createElement('p');
+                        const strong = document.createElement('strong');
+                        strong.textContent = `${label}: `;
+                        line.append(strong, document.createTextNode(value || 'Unknown'));
+                        card.appendChild(line);
+                    };
+                    addDetail('Content type', contentType);
+                    addDetail('Author', isDramaReport
+                        ? playlist?.authorName || playlist?.author || ''
+                        : content?.author || '');
+                    if (isDramaReport) {
+                        addDetail('Playlist ID', report.playlistId);
+                        addDetail('Episode ID', report.episodeId);
                     } else {
-                        card.innerHTML = `
-                            <h3>Blog not found (ID: ${report.blogId})</h3>
-                            <p>It might have been already deleted.</p>
-                            <p><strong>Report Reason:</strong> ${report.reason}</p>
-                             <div>
-                                <button class="btn btn-secondary" onclick="window.dismissReport('${reportDoc.id}')">Dismiss Report</button>
-                            </div>
-                        `;
+                        addDetail('Content ID', contentId);
                     }
-                    reportsList.appendChild(card);
-                }
+                    addDetail('Report reason', report.reason);
+                    addDetail('Reported by UID', report.reporterUid);
+                    addDetail('Date', report.date ? new Date(report.date).toLocaleString() : '');
+
+                    const actions = document.createElement('div');
+                    if (isDramaReport ? report.playlistId : contentId) {
+                        const viewLink = document.createElement('a');
+                        viewLink.className = 'btn';
+                        viewLink.target = '_blank';
+                        viewLink.rel = 'noopener noreferrer';
+                        viewLink.href = isDramaReport
+                            ? `${VIYOU_SITE_URL}flicks.html?dramaPlaylistId=${encodeURIComponent(report.playlistId)}`
+                            : contentType === 'Flicks'
+                                ? `${VIYOU_SITE_URL}flicks.html?id=${encodeURIComponent(contentId)}`
+                                : `${VIYOU_SITE_URL}?blogId=${encodeURIComponent(contentId)}`;
+                        viewLink.textContent = isDramaReport ? 'View Playlist' : `View ${contentType}`;
+                        actions.appendChild(viewLink);
+                    }
+
+                    if (isDramaReport && report.playlistId && report.episodeId && episode) {
+                        const deleteButton = document.createElement('button');
+                        deleteButton.className = 'btn btn-danger';
+                        deleteButton.textContent = 'Delete Episode & Report';
+                        deleteButton.addEventListener('click', () =>
+                            window.deleteDramaEpisode(report.playlistId, report.episodeId, reportDoc.id));
+                        actions.appendChild(deleteButton);
+                    } else if (!isDramaReport && content && contentId) {
+                        const deleteButton = document.createElement('button');
+                        deleteButton.className = 'btn btn-danger';
+                        deleteButton.textContent = 'Delete Content & Report';
+                        deleteButton.addEventListener('click', () => window.deleteBlog(contentId, reportDoc.id));
+                        actions.appendChild(deleteButton);
+                    }
+
+                    const dismissButton = document.createElement('button');
+                    dismissButton.className = 'btn btn-secondary';
+                    dismissButton.textContent = 'Dismiss Report';
+                    dismissButton.addEventListener('click', () => window.dismissReport(reportDoc.id));
+                    actions.appendChild(dismissButton);
+
+                    const authorUid = isDramaReport ? playlist?.authorUid : content?.authorUid;
+                    const authorName = isDramaReport
+                        ? playlist?.authorName || playlist?.author
+                        : content?.author;
+                    if (authorUid) {
+                        const banButton = document.createElement('button');
+                        banButton.className = 'btn btn-danger';
+                        banButton.style.cssText = 'background-color: #8b0000; margin-top: 10px;';
+                        banButton.textContent = 'Ban User';
+                        banButton.addEventListener('click', () => window.banUser(authorUid, authorName || 'Unknown'));
+                        actions.appendChild(banButton);
+                        const unbanButton = document.createElement('button');
+                        unbanButton.className = 'btn btn-secondary';
+                        unbanButton.style.cssText = 'background-color: #198754; margin-top: 10px;';
+                        unbanButton.textContent = 'Unban User';
+                        unbanButton.addEventListener('click', () => window.unbanUser(authorUid, authorName || 'Unknown'));
+                        actions.appendChild(unbanButton);
+                    }
+                    card.appendChild(actions);
+                    return card;
+                }));
+                reportsList.replaceChildren(...reportCards);
             } catch (e) {
                 console.error("Error loading reports:", e);
                 reportsList.innerHTML = `<p style="color: red;">Failed to load reports: ${e.message}</p>`;
@@ -1378,10 +1760,32 @@
                 await deleteDoc(doc(db, "reports", reportId));
 
                 document.getElementById(`report-${reportId}`).remove();
+                const countEl = document.getElementById('report-count');
+                if (countEl) countEl.innerText = Math.max(0, parseInt(countEl.innerText) - 1);
                 showToast("Blog and report have been deleted.");
             } catch (e) {
                 console.error("Error deleting blog:", e);
                 showToast("Failed to delete blog.", "error");
+            }
+        };
+
+        window.deleteDramaEpisode = async (playlistId, episodeId, reportId) => {
+            if (!await window.viyouConfirm("Permanently delete this Flicks Drama episode and its report? This action cannot be undone.")) return;
+            try {
+                const playlistRef = doc(db, 'playlists', playlistId);
+                const playlistSnap = await getDoc(playlistRef);
+                const batch = writeBatch(db);
+                batch.delete(doc(db, 'playlists', playlistId, 'episodes', episodeId));
+                batch.delete(doc(db, 'reports', reportId));
+                if (playlistSnap.exists()) batch.update(playlistRef, { episodeCount: increment(-1) });
+                await batch.commit();
+                document.getElementById(`report-${reportId}`)?.remove();
+                const countEl = document.getElementById('report-count');
+                if (countEl) countEl.innerText = Math.max(0, parseInt(countEl.innerText) - 1);
+                showToast("Flicks Drama episode and report have been deleted.");
+            } catch (e) {
+                console.error("Error deleting Flicks Drama episode:", e);
+                showToast("Failed to delete Flicks Drama episode.", "error");
             }
         };
 
@@ -1402,24 +1806,51 @@
 
                 for (const claimDoc of claimsSnapshot.docs) {
                     const claim = claimDoc.data();
-                    if (!claim.blogId) continue;
-
-                    const blogDoc = await getDoc(doc(db, "blogs", claim.blogId));
                     const card = document.createElement('div');
                     card.className = 'report-card';
                     card.id = `copyright-${claimDoc.id}`;
 
-                    if (blogDoc.exists()) {
+                    if (claim.contentType === 'flicks-drama' || claim.playlistId) {
+                        const playlistId = claim.playlistId || '';
+                        const episodeId = claim.episodeId || claim.contentId || '';
+                        const playlistDoc = playlistId ? await getDoc(doc(db, 'playlists', playlistId)) : null;
+                        const episodeDoc = playlistId && episodeId
+                            ? await getDoc(doc(db, 'playlists', playlistId, 'episodes', episodeId))
+                            : null;
+                        const playlist = playlistDoc?.exists() ? playlistDoc.data() : {};
+                        const episode = episodeDoc?.exists() ? episodeDoc.data() : {};
+                        const safeAuthor = (playlist.authorName || playlist.author || 'Unknown').replace(/'/g, "\\'").replace(/"/g, "&quot;");
+                        const viewUrl = `${VIYOU_SITE_URL}flicks.html?dramaPlaylistId=${encodeURIComponent(playlistId)}${episodeId ? `&episodeId=${encodeURIComponent(episodeId)}` : ''}`;
+                        card.innerHTML = `
+                            <h3>${episode.title || playlist.name || 'Flicks Drama episode'}</h3>
+                            <p><strong>Content Type:</strong> Flicks Drama</p>
+                            <p><strong>Playlist ID:</strong> ${playlistId || 'Unavailable'}</p>
+                            <p><strong>Episode ID:</strong> ${episodeId || 'Unavailable'}</p>
+                            <p><strong>Author:</strong> ${playlist.authorName || playlist.author || 'Unknown'}</p>
+                            <p><strong>Claim Reason/Region:</strong> ${String(claim.reason || '').replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>
+                            <p><strong>Claimed by UID:</strong> ${claim.claimerUid || 'Unavailable'}</p>
+                            <p><strong>Date:</strong> ${claim.date ? new Date(claim.date).toLocaleString() : 'Unavailable'}</p>
+                            <div>
+                                ${playlistId ? `<a href="${viewUrl}" target="_blank" rel="noopener noreferrer" class="btn">View Playlist</a>` : ''}
+                                ${episodeDoc?.exists() ? `<button class="btn btn-danger" onclick="window.deleteDramaEpisodeFromClaim('${playlistId}', '${episodeId}', '${claimDoc.id}')">Delete Episode & Claim</button>` : ''}
+                                <button class="btn btn-secondary" onclick="window.dismissCopyrightClaim('${claimDoc.id}')">Dismiss Claim</button>
+                                <button class="btn btn-danger" style="background-color: #8b0000; margin-top: 10px;" onclick="window.banUser('${playlist.authorUid || ''}', '${safeAuthor}')">Ban User</button>
+                            </div>
+                        `;
+                    } else if (claim.blogId) {
+                        const blogDoc = await getDoc(doc(db, "blogs", claim.blogId));
+                        if (blogDoc.exists()) {
                         const blog = blogDoc.data();
                         const safeAuthor = blog.author ? blog.author.replace(/'/g, "\\'").replace(/"/g, "&quot;") : 'Unknown';
                         card.innerHTML = `
                             <h3>${blog.title}</h3>
+                            <p><strong>Content Type:</strong> ${claim.contentType === 'video' ? 'Long Video' : 'Blog / Content'}</p>
                             <p><strong>Author:</strong> ${blog.author}</p>
                             <p><strong>Claim Reason/Region:</strong> ${claim.reason.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>
                             <p><strong>Claimed by UID:</strong> ${claim.claimerUid}</p>
                             <p><strong>Date:</strong> ${new Date(claim.date).toLocaleString()}</p>
                             <div>
-                                <a href="index.html?blogId=${claim.blogId}" target="_blank" class="btn">View Blog</a>
+                                <a href="${VIYOU_SITE_URL}?blogId=${encodeURIComponent(claim.blogId)}" target="_blank" rel="noopener noreferrer" class="btn">View Blog</a>
                                 <button class="btn btn-danger" onclick="window.deleteBlogFromClaim('${claim.blogId}', '${claimDoc.id}')">Delete Blog & Claim</button>
                                 <button class="btn btn-secondary" onclick="window.dismissCopyrightClaim('${claimDoc.id}')">Dismiss Claim</button>
                                 <button class="btn btn-danger" style="background-color: #8b0000; margin-top: 10px;" onclick="window.banUser('${blog.authorUid || ''}', '${safeAuthor}')">Ban User</button>
@@ -1431,6 +1862,17 @@
                             <p>It might have been already deleted.</p>
                             <p><strong>Claim Reason/Region:</strong> ${claim.reason}</p>
                              <div>
+                                <button class="btn btn-secondary" onclick="window.dismissCopyrightClaim('${claimDoc.id}')">Dismiss Claim</button>
+                            </div>
+                        `;
+                    }
+                    } else {
+                        card.innerHTML = `
+                            <h3>Unsupported copyright claim</h3>
+                            <p><strong>Content Type:</strong> ${claim.contentType || 'Unavailable'}</p>
+                            <p><strong>Claim Reason/Region:</strong> ${String(claim.reason || '').replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>
+                            <p><strong>Claimed by UID:</strong> ${claim.claimerUid || 'Unavailable'}</p>
+                            <div>
                                 <button class="btn btn-secondary" onclick="window.dismissCopyrightClaim('${claimDoc.id}')">Dismiss Claim</button>
                             </div>
                         `;
@@ -1470,6 +1912,21 @@
             } catch (e) {
                 console.error("Error deleting blog:", e);
                 showToast("Failed to delete blog.", "error");
+            }
+        };
+
+        window.deleteDramaEpisodeFromClaim = async (playlistId, episodeId, claimId) => {
+            if (!await window.viyouConfirm("Are you sure you want to DELETE this Flicks Drama episode permanently due to a copyright strike?")) return;
+            try {
+                await deleteDoc(doc(db, "playlists", playlistId, "episodes", episodeId));
+                await deleteDoc(doc(db, "copyright_claims", claimId));
+                document.getElementById(`copyright-${claimId}`)?.remove();
+                const countEl = document.getElementById('copyright-count');
+                if (countEl) countEl.innerText = Math.max(0, parseInt(countEl.innerText) - 1);
+                showToast("Flicks Drama episode and copyright claim have been deleted.");
+            } catch (e) {
+                console.error("Error deleting Flicks Drama episode:", e);
+                showToast("Failed to delete episode.", "error");
             }
         };
 
@@ -1574,6 +2031,29 @@
         };
 
         // --- Admin Global Search Logic ---
+        let adminGlobalSearchDataPromise = null;
+        function preloadAdminGlobalSearchData() {
+            if (adminGlobalSearchDataPromise) return adminGlobalSearchDataPromise;
+            const permissions = window.adminPermissions || {};
+            const tasks = [loadReports()];
+            if (window.adminIsSuperAdmin || permissions.canAccessMonetization) {
+                tasks.push(loadMonetizationSettings(), window.loadMonetizationStats(), window.loadPayoutRequests(), window.loadMonetizedUsers(), window.loadPaymentHistory());
+            }
+            if (window.adminIsSuperAdmin || permissions.canAccessCopyright) tasks.push(window.loadCopyrightClaims());
+            if (window.adminIsSuperAdmin || permissions.canAccessHeadlines) {
+                tasks.push(window.loadHeadlines(), window.loadGeneralSettings(), window.loadBadWords());
+            }
+            if (window.adminIsSuperAdmin || permissions.canAccessVast) tasks.push(window.loadVastSettings());
+            if (window.adminIsSuperAdmin || permissions.canAccessPromotions) {
+                tasks.push(window.loadPromotionStats(), window.loadPromoSettings(), window.loadPromoRequests(), window.loadPromoHistory(), window.loadLivePromotions());
+            }
+            if (window.adminIsSuperAdmin) tasks.push(window.loadTeamMembers());
+            if (window.adminIsSuperAdmin || permissions.canAccessUsers) tasks.push(window.refreshUsers());
+            if (window.adminIsSuperAdmin || permissions.canAccessFeedbacks) tasks.push(window.loadFeedbacks());
+            adminGlobalSearchDataPromise = Promise.allSettled(tasks);
+            return adminGlobalSearchDataPromise;
+        }
+
         document.getElementById('admin-global-search').addEventListener('input', function(e) {
             const term = e.target.value.toLowerCase().trim();
             const sections = document.querySelectorAll('#admin-content > div');
@@ -1587,13 +2067,21 @@
                 
                 // Reset visibility of all cards and items
                 document.querySelectorAll('.report-card').forEach(c => c.style.display = 'block');
-                document.querySelectorAll('[id$="-list"] > div').forEach(c => {
+                document.querySelectorAll('[id$="-list"] > div, [id$="-list"] > a').forEach(c => {
                     if(c.classList.contains('search-filtered')) {
-                        c.style.display = 'flex';
+                        c.style.display = c.classList.contains('admin-user-row') ? 'grid' : 'flex';
                         c.classList.remove('search-filtered');
                     }
                 });
                 return;
+            }
+
+            if (!adminGlobalSearchDataPromise) {
+                preloadAdminGlobalSearchData().then(() => {
+                    if (document.getElementById('admin-global-search').value.trim()) {
+                        document.getElementById('admin-global-search').dispatchEvent(new Event('input'));
+                    }
+                });
             }
 
             // Search Mode Active
@@ -1608,11 +2096,11 @@
                     
                     // Check lists inside the card precisely
                     let listHasMatch = false;
-                    const listItems = card.querySelectorAll('[id$="-list"] > div');
+                    const listItems = card.querySelectorAll('[id$="-list"] > div, [id$="-list"] > a');
                     listItems.forEach(item => {
                         const itemText = item.innerText.toLowerCase();
                         if (itemText.includes(term)) {
-                            item.style.display = 'flex';
+                            item.style.display = item.classList.contains('admin-user-row') ? 'grid' : 'flex';
                             item.classList.remove('search-filtered');
                             listHasMatch = true;
                         } else {
@@ -1680,7 +2168,6 @@
                     const uid = userDoc.id;
                     const blogsQuery = query(collection(db, "blogs"), where("authorUid", "==", uid), where("status", "!=", "draft"));
                     const blogsSnap = await getDocs(blogsQuery);
-                    let totalViews = 0; 
                     let totalLongVideoViews = 0;
                     let totalFlicksDramaViews = 0;
                     let totalFlicksDramaAdViews = 0;
@@ -1689,7 +2176,6 @@
                     let totalBlogAdImpressions = 0;
                     blogsSnap.forEach(blogDoc => {
                         const bData = blogDoc.data();
-                        totalViews += Number(bData.views) || 0;
                         if (!bData.isFlicker) {
                             if (bData.video && !bData.youtubeUrl) {
                                 totalLongVideoViews += bData.longVideoViews !== undefined ? Number(bData.longVideoViews) : (Number(bData.views) || 0);
@@ -1713,12 +2199,13 @@
                     }
                     const actualFollowers = userData.followers ? userData.followers.length : 0;
                     const followersCount = userData.followerCountOverride !== undefined ? Number(userData.followerCountOverride) : actualFollowers;
+                    const eligibleTotalViews = totalLongVideoViews + totalFlicksDramaViews;
                     let tier = 0, sharePercent = 0;
                     const oldTierFollowers = oldSettings.tierFollowers || [200, 1000, 50000, 100000, 1000000];
-                    if (followersCount >= oldTierFollowers[4] && totalViews >= 10000000) { tier = 5; sharePercent = 0.70; }
-                    else if (followersCount >= oldTierFollowers[3] && totalViews >= 5000000) { tier = 4; sharePercent = 0.65; }
-                    else if (followersCount >= oldTierFollowers[2] && totalViews >= 1000000) { tier = 3; sharePercent = 0.60; }
-                    else if (followersCount >= oldTierFollowers[1] && totalViews >= 100000) { tier = 2; sharePercent = 0.55; }
+                    if (followersCount >= oldTierFollowers[4] && eligibleTotalViews >= 10000000) { tier = 5; sharePercent = 0.70; }
+                    else if (followersCount >= oldTierFollowers[3] && eligibleTotalViews >= 5000000) { tier = 4; sharePercent = 0.65; }
+                    else if (followersCount >= oldTierFollowers[2] && eligibleTotalViews >= 1000000) { tier = 3; sharePercent = 0.60; }
+                    else if (followersCount >= oldTierFollowers[1] && eligibleTotalViews >= 100000) { tier = 2; sharePercent = 0.55; }
                     else if (followersCount >= oldTierFollowers[0] &&
                         (totalLongVideoViews >= 10000 || totalFlicksDramaViews >= 50000)) { tier = 1; sharePercent = 0.50; }
                     
@@ -1837,6 +2324,7 @@
                     <div>
                         <strong style="color: #87ceeb; font-size: 1.1rem;">${userData.name || 'User'}</strong> <span style="color: #aaa; font-size: 0.9rem;">(@${userData.username || 'unknown'})</span>
                         <div style="font-size: 0.85rem; color: #ccc; margin-top: 5px;">Followers: <strong>${followersCount.toLocaleString()}</strong> | Monetized: <strong style="color: ${isMonetized ? '#198754' : '#dc3545'}">${isMonetized ? 'Yes' : 'No'}</strong></div>
+                        <a href="${getUserProfileUrl(uid)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; margin-top: 7px; color: #87ceeb;">Open Profile</a>
                     </div>
                 </div>
                 <div style="display: flex; flex-direction: column; gap: 10px; align-items: flex-end;">
@@ -1883,6 +2371,7 @@
                     div.innerHTML = `
                         <div>
                             <strong style="color: #87ceeb; font-size: 1.1rem;">${userData.name || 'User'} (@${userData.username || 'unknown'})</strong>
+                            ${req.uid ? `<div style="margin-top: 5px;"><a href="${getUserProfileUrl(req.uid)}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">Open Profile</a></div>` : ''}
                             <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Requested Amount: <strong style="color: #198754;">₹${requestAmount.toFixed(2)}</strong></div>
                             <div style="font-size: 0.9rem; color: #ffc107; margin-top: 5px;"><strong>Payment Details:</strong> ${req.paymentInfo}</div>
                             <div style="font-size: 0.8rem; color: #666; margin-top: 5px;">Requested on: ${new Date(req.date).toLocaleString()}</div>
@@ -2000,6 +2489,7 @@
                     div.innerHTML = `
                         <div>
                             <strong style="color: #87ceeb; font-size: 1.1rem;">${userData.name || 'User'} (@${userData.username || 'unknown'})</strong>
+                            ${req.uid ? `<div style="margin-top: 5px;"><a href="${getUserProfileUrl(req.uid)}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">Open Profile</a></div>` : ''}
                             <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Amount Paid: <strong style="color: #198754;">₹${(req.amount || 0).toFixed(2)}</strong></div>
                             <div style="font-size: 0.9rem; color: #aaa; margin-top: 5px;">Payment Details: ${req.paymentInfo}</div>
                         </div>
@@ -2183,6 +2673,7 @@
                 listDiv.innerHTML = '';
                 for (const reqDoc of snap.docs) {
                     const req = reqDoc.data();
+                    const promoTargetUrl = getPromotionTargetUrl(req.targetUrl);
                     const userSnap = await getDoc(doc(db, "users", req.uid));
                     const userData = userSnap.exists() ? userSnap.data() : {};
                     
@@ -2217,10 +2708,10 @@
                             <strong style="color: #87ceeb; font-size: 1.1rem;">${userData.name || 'User'} (@${userData.username || 'unknown'})</strong>
                         <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">${
                             req.type === 'flicks_drama_ad' ? `<strong>Flicks Drama Ad (Skip after ${req.skipAfter || 5}s):</strong> ${req.title}` :
-                            req.type === 'preroll' ? `<strong>Pre-Roll Ad:</strong> <a href="${req.targetUrl}" target="_blank" style="color: #87ceeb;">${req.title}</a> <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
-                        req.type === 'blog_ad' ? `<strong>Blog Ad:</strong> <a href="${req.targetUrl}" target="_blank" style="color: #87ceeb;">${req.title}</a> <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
-                            req.type === 'external' ? `<strong>In-Feed Ad:</strong> <a href="${req.targetUrl}" target="_blank" style="color: #87ceeb;">${req.title}</a>` : 
-                            `Content ID: <a href="index.html?blogId=${req.blogId}" target="_blank" style="color: gold;">${req.blogId}</a>`
+                            req.type === 'preroll' ? `<strong>Pre-Roll Ad:</strong> ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">${req.title}</a>` : req.title} <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
+                        req.type === 'blog_ad' ? `<strong>Blog Ad:</strong> ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">${req.title}</a>` : req.title} <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
+                            req.type === 'external' ? `<strong>In-Feed Ad:</strong> ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">${req.title}</a>` : req.title}` :
+                            `Content ID: <a href="${VIYOU_SITE_URL}?blogId=${encodeURIComponent(req.blogId || '')}" target="_blank" rel="noopener noreferrer" style="color: gold;">${req.blogId || ''}</a>`
                         }</div>
                         <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">${
                         req.type === 'preroll' || req.type === 'blog_ad' || req.type === 'flicks_drama_ad' ? `Goal: <strong style="color: #198754;">${(req.impressions_goal || 0).toLocaleString()} Impressions</strong>` :
@@ -2248,6 +2739,7 @@
         window.renderPromoHistoryDocs = async (docs, container) => {
             for (const reqDoc of docs) {
                 const req = reqDoc.data();
+                const promoTargetUrl = getPromotionTargetUrl(req.targetUrl);
                 const userSnap = await getDoc(doc(db, "users", req.uid));
                 const userData = userSnap.exists() ? userSnap.data() : {};
                 
@@ -2285,10 +2777,10 @@
                         <strong style="color: #87ceeb; font-size: 1.1rem;">${userData.name || 'User'} (@${userData.username || 'unknown'})</strong>
                         <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">${
                         req.type === 'flicks_drama_ad' ? `<strong>Flicks Drama Ad (Skip after ${req.skipAfter || 5}s):</strong> ${req.title}` :
-                        req.type === 'preroll' ? `<strong>Pre-Roll Ad:</strong> <a href="${req.targetUrl}" target="_blank" style="color: #87ceeb;">${req.title}</a> <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
-                        req.type === 'blog_ad' ? `<strong>Blog Ad:</strong> <a href="${req.targetUrl}" target="_blank" style="color: #87ceeb;">${req.title}</a> <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
-                            req.type === 'external' ? `<strong>In-Feed Ad:</strong> <a href="${req.targetUrl}" target="_blank" style="color: #87ceeb;">${req.title}</a>` : 
-                            `Content ID: <a href="index.html?blogId=${req.blogId}" target="_blank" style="color: gold;">${req.blogId}</a>`
+                        req.type === 'preroll' ? `<strong>Pre-Roll Ad:</strong> ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">${req.title}</a>` : req.title} <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
+                        req.type === 'blog_ad' ? `<strong>Blog Ad:</strong> ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">${req.title}</a>` : req.title} <span style="font-size: 0.8rem; color: #ffc107; margin-left: 10px;">[${req.targetCategories ? req.targetCategories.join(', ') : 'All'}]</span>` :
+                            req.type === 'external' ? `<strong>In-Feed Ad:</strong> ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: #87ceeb;">${req.title}</a>` : req.title}` :
+                            `Content ID: <a href="${VIYOU_SITE_URL}?blogId=${encodeURIComponent(req.blogId || '')}" target="_blank" rel="noopener noreferrer" style="color: gold;">${req.blogId || ''}</a>`
                         }</div>
                         <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">${
                         req.type === 'preroll' || req.type === 'blog_ad' || req.type === 'flicks_drama_ad' ? `Goal: <strong style="color: #198754;">${(req.impressions_goal || 0).toLocaleString()} Impressions</strong>` :
@@ -2392,7 +2884,7 @@
                         div.innerHTML = `
                             <div>
                                 <strong style="color: #87ceeb; font-size: 1.1rem;">${blog.title || 'Untitled Content'} (Content Post)</strong>
-                                <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Content ID: <a href="index.html?blogId=${docSnap.id}" target="_blank" style="color: gold;">${docSnap.id}</a> | Author: @${blog.author}</div>
+                                <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Content ID: <a href="${VIYOU_SITE_URL}?blogId=${encodeURIComponent(docSnap.id)}" target="_blank" rel="noopener noreferrer" style="color: gold;">${docSnap.id}</a> | Author: @${blog.author}</div>
                                 <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Shows every <strong style="color: #ff9900;">${blog.promoFrequency} posts</strong></div>
                                 <div style="font-size: 0.9rem; color: #ffc107; margin-top: 5px;"><strong>Expires at:</strong> ${new Date(blog.promoExpiry).toLocaleString()}</div>
                             </div>
@@ -2408,13 +2900,14 @@
                 const snapExt = await getDocs(qExt);
                 snapExt.forEach(docSnap => {
                     const ext = docSnap.data();
+                    const promoTargetUrl = getPromotionTargetUrl(ext.targetUrl);
                     if (ext.type === 'external' && ext.promoExpiry && ext.promoExpiry > now) {
                         liveCount++;
                         const div = document.createElement('div'); div.style.cssText = "background: rgba(0,0,0,0.2); padding: 15px; border-radius: 8px; margin-bottom: 10px; border: 1px solid #444; display: flex; justify-content: space-between; align-items: center;";
                         div.innerHTML = `
                             <div>
                                 <strong style="color: #87ceeb; font-size: 1.1rem;">${ext.title} <span style="color: #ff0050;">(In-Feed Ad)</span></strong>
-                                <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Link: <a href="${ext.targetUrl}" target="_blank" style="color: gold;">${ext.targetUrl}</a> | <strong style="color: #198754;">Clicks: ${ext.adClicks || 0}</strong></div>
+                                <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Link: ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: gold;">${ext.targetUrl}</a>` : ext.targetUrl || 'Unavailable'} | <strong style="color: #198754;">Clicks: ${ext.adClicks || 0}</strong></div>
                                 <div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Shows every <strong style="color: #ff9900;">${ext.frequency} posts</strong></div>
                                 ${ext.promoExpiry ? `<div style="font-size: 0.9rem; color: #ffc107; margin-top: 5px;"><strong>Expires at:</strong> ${new Date(ext.promoExpiry).toLocaleString()}</div>` : ''}
                             </div>
@@ -2428,7 +2921,7 @@
                         div.innerHTML = `
                             <div>
                             <strong style="color: #87ceeb; font-size: 1.1rem;">${ext.title} <span style="color: #ff0050;">(${labelText})</span></strong>
-                                ${ext.targetUrl ? `<div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Link: <a href="${ext.targetUrl}" target="_blank" style="color: gold;">${ext.targetUrl}</a> | <strong style="color: #198754;">Clicks: ${ext.adClicks || 0}</strong></div>` : ''}
+                                ${ext.targetUrl ? `<div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Link: ${promoTargetUrl ? `<a href="${promoTargetUrl}" target="_blank" rel="noopener noreferrer" style="color: gold;">${ext.targetUrl}</a>` : ext.targetUrl} | <strong style="color: #198754;">Clicks: ${ext.adClicks || 0}</strong></div>` : ''}
                                 ${ext.type === 'flicks_drama_ad' ? '' : `<div style="font-size: 0.95rem; color: #ffc107; margin-top: 5px;">Target: <strong>${ext.targetCategories ? ext.targetCategories.join(', ') : 'All'}</strong></div>`}
                                 ${ext.type === 'flicks_drama_ad' ? `<div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Impressions: <strong>${(ext.impressions_served || 0).toLocaleString()} / ${(ext.impressions_goal || 0).toLocaleString()}</strong></div>` : `<div style="font-size: 0.95rem; color: #ccc; margin-top: 5px;">Shows every <strong style="color: #ff9900;">${ext.frequency} posts</strong></div>`}
                                 <div style="font-size: 0.9rem; color: #ffc107; margin-top: 5px;"><strong>Expires at:</strong> ${new Date(ext.promoExpiry).toLocaleString()}</div>

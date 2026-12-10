@@ -206,7 +206,7 @@
             <input type="file" id="payment-screenshot" accept="image/*" style="padding: 8px; background: rgba(0,0,0,0.3); width: 100%;">
         </div>
 
-        <button id="submit-promo-btn" class="btn" onclick="window.submitPromotion()">Submit Request</button>
+        <button id="submit-promo-btn" class="btn" onclick="window.submitPromotion()" disabled>Submit Request</button>
     </div>
 
     <script type="module">
@@ -328,6 +328,11 @@
                 const blogSnap = await getDoc(doc(db, "blogs", blogId));
                 if (blogSnap.exists()) {
                     blogData = blogSnap.data();
+                    if (blogData.authorUid !== user.uid) {
+                        blogData = null;
+                        document.getElementById('content-preview').innerHTML = '<p style="color:red;">You can only promote your own content.</p>';
+                        return;
+                    }
                     let thumb = blogData.thumbnail || blogData.image || 'logo.png';
                     if (blogData.youtubeUrl) {
                         const match = blogData.youtubeUrl.match(/(?:v=|youtu\.be\/)([\w-]{11})/);
@@ -340,6 +345,7 @@
                             <span style="font-size: 0.85rem; color: #888;">By @${blogData.author} • ${new Date(blogData.date).toLocaleDateString()}</span>
                         </div>
                     `;
+                    document.getElementById('submit-promo-btn').disabled = false;
                 } else {
                     document.getElementById('content-preview').innerHTML = '<p style="color:red;">Content not found.</p>';
                 }
@@ -350,7 +356,10 @@
         });
 
         window.submitPromotion = async function() {
-            if (!auth.currentUser || !blogId) return;
+            if (!auth.currentUser || !blogId || !blogData || blogData.authorUid !== auth.currentUser.uid) {
+                showToast("You can only promote your own content.", "error");
+                return;
+            }
             const utr = document.getElementById('payment-utr').value.trim();
             if (!utr || utr.length < 5) {
                 showToast("Please enter a valid Transaction ID / UTR.", "error");

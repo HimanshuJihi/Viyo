@@ -13,6 +13,21 @@ import 'package:flutter_app/main.dart';
 import 'package:flutter_app/firebase_options.dart';
 
 void main() {
+  test('Unique ID login accepts IDs with or without a leading @', () {
+    expect(usernameLoginCandidatesForIdentifier('Creator'), [
+      'creator',
+      '@creator',
+    ]);
+    expect(usernameLoginCandidatesForIdentifier('@Creator'), [
+      '@creator',
+      'creator',
+    ]);
+    expect(usernameLoginCandidatesForIdentifier('  @Creator  '), [
+      '@creator',
+      'creator',
+    ]);
+  });
+
   testWidgets('Viyou home screen renders', (WidgetTester tester) async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
@@ -36,6 +51,31 @@ void main() {
 
     expect(find.text('Creator Studio'), findsWidgets);
     expect(find.text('Overview'), findsOneWidget);
+    expect(find.text('Promote Product'), findsNothing);
+  });
+
+  testWidgets('Flicks Drama creator starts with five episode slots', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const MaterialApp(home: ViyouCreatePage()));
+    await tester.drag(
+      find.byType(SingleChildScrollView).at(1),
+      const Offset(-500, 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Flicks Drama').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Playlist title *'), findsOneWidget);
+    expect(find.text('5 videos'), findsOneWidget);
+    expect(find.text('EP.1'), findsOneWidget);
+    expect(find.text('EP.5'), findsOneWidget);
+    expect(find.text('Add video to playlist'), findsOneWidget);
   });
 
   test('promotion helper selects approved ads by type and target category', () {
@@ -97,6 +137,36 @@ void main() {
     expect(videoContentTypeForName('clip.MP4'), 'video/mp4');
     expect(videoContentTypeForName('clip.MOV'), 'video/quicktime');
     expect(videoContentTypeForName('clip.webm'), 'video/webm');
+  });
+
+  test('Flicks Drama validates vertical video and duration constraints', () {
+    expect(isFlicksDramaVerticalRatio(9, 16), isTrue);
+    expect(isFlicksDramaVerticalRatio(16, 9), isFalse);
+    expect(isFlicksDramaVerticalRatio(0, 16), isFalse);
+    expect(isValidFlicksDramaDuration(10), isTrue);
+    expect(isValidFlicksDramaDuration(180), isTrue);
+    expect(isValidFlicksDramaDuration(9.99), isFalse);
+    expect(isValidFlicksDramaDuration(180.01), isFalse);
+  });
+
+  test('Flicks Drama uses the episode number when the title is blank', () {
+    expect(flicksDramaEpisodeTitle('', 1), 'F-D EP.1');
+    expect(flicksDramaEpisodeTitle('  A New Story  ', 2), 'A New Story');
+  });
+
+  test('Flicks Drama ad videos must be portrait and at most 3 minutes', () {
+    expect(
+      isValidFlicksDramaAdVideo(const Duration(minutes: 3), 9 / 16),
+      isTrue,
+    );
+    expect(
+      isValidFlicksDramaAdVideo(const Duration(minutes: 3, seconds: 1), 9 / 16),
+      isFalse,
+    );
+    expect(
+      isValidFlicksDramaAdVideo(const Duration(seconds: 30), 16 / 9),
+      isFalse,
+    );
   });
 
   test('promotion helper enforces gallery and duration limits', () {

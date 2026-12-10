@@ -49,22 +49,23 @@
 </footer>
 
     <!-- Report Modal -->
-    <div id="report-modal" class="lightbox-modal" style="display:none; position:fixed; z-index:9999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.8); align-items:center; justify-content:center;" onclick="if(event.target === this) document.getElementById('report-modal').style.display='none'">
-        <div style="background: #1e1e1e; padding: 20px; border-radius: 8px; max-width: 400px; width: 90%; color: white; position: relative; margin: auto; border: 1px solid #444;">
+    <div id="report-modal" class="lightbox-modal report-modal" style="display:none; position:fixed; z-index:9999; left:0; top:0; width:100%; height:100%; background:rgba(0,0,0,0.8); align-items:center; justify-content:center;" onclick="if(event.target === this) document.getElementById('report-modal').style.display='none'">
+        <div class="report-modal-card" role="dialog" aria-modal="true" aria-labelledby="report-modal-title">
             <span class="close-lightbox" onclick="document.getElementById('report-modal').style.display='none'" style="top: 10px; right: 15px; font-size: 24px; position: absolute; cursor: pointer;">&times;</span>
-            <h2 style="margin-top: 0; color: #ef4444; font-size: 1.5rem; text-align: left;"><i data-lucide="flag"></i> Report Content</h2>
+            <h2 id="report-modal-title" style="color: #ef4444; font-size: 1.5rem;"><i data-lucide="flag"></i> Report Content</h2>
+            <p class="report-modal-description">Choose the reason that best describes the issue. Reports are reviewed by our team.</p>
             <form id="report-form" onsubmit="window.submitReport(event)">
                 <input type="hidden" id="report-blog-id">
-                <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; text-align: left;">
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Sexual content"> Sexual content</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Violent or repulsive content"> Violent or repulsive content</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Hateful or abusive content"> Hateful or abusive content</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Harassment or bullying"> Harassment or bullying</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Spam or misleading"> Spam or misleading</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="custom" id="report-reason-custom"> Other (Please specify):</label>
-                    <input type="text" id="report-custom-text" placeholder="Write your reason..." style="width: 100%; padding: 10px; border-radius: 4px; border: 1px solid #444; background: #333; color: white; margin-top: 5px; display: none;">
+                <div class="report-options">
+                    <label class="report-option"><input type="radio" name="report-reason" value="Sexual content"> Sexual content</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Violent or repulsive content"> Violent or repulsive content</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Hateful or abusive content"> Hateful or abusive content</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Harassment or bullying"> Harassment or bullying</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Spam or misleading"> Spam or misleading</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="custom" id="report-reason-custom"> Other (Please specify):</label>
+                    <input type="text" id="report-custom-text" placeholder="Write your reason..." style="border-radius: 8px; border: 1px solid #444; background: #333; color: white; display: none;">
                 </div>
-                <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <div class="report-actions">
                     <button type="button" class="btn" style="background-color: #6c757d;" onclick="document.getElementById('report-modal').style.display='none'">Cancel</button>
                     <button type="submit" class="btn" style="background-color: #ef4444;" id="report-submit-btn">Report</button>
                 </div>
@@ -74,7 +75,7 @@
 
     <script type="module" src="playlist-actions.js"></script>
     <script type="module">
-        import { getFirestore, doc, getDoc, collection, query, orderBy, limit, getDocs, updateDoc, increment, arrayUnion, arrayRemove, addDoc, where, setDoc, serverTimestamp, startAfter, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, doc, getDoc, collection, query, orderBy, limit, getDocs, updateDoc, increment, arrayUnion, arrayRemove, addDoc, where, setDoc, serverTimestamp, startAfter, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { db, auth } from "./firebase-config.js";
 
@@ -148,6 +149,29 @@
             let clickData = JSON.parse(localStorage.getItem('ad_click_data') || '{"date":"","count":0}');
             if (clickData.date !== today) {
                 clickData = { date: today, count: 0 };
+            }
+
+            async function recordPromotionImpression(promotionId, creatorBlogId = null) {
+                const promotionRef = doc(db, "promotions", promotionId);
+                const creatorBlogRef = creatorBlogId ? doc(db, "blogs", creatorBlogId) : null;
+                return runTransaction(db, async transaction => {
+                    const promotionSnapshot = await transaction.get(promotionRef);
+                    if (!promotionSnapshot.exists()) return false;
+                    const promotion = promotionSnapshot.data();
+                    const served = Number(promotion.impressions_served) || 0;
+                    const goal = Number(promotion.impressions_goal) || 0;
+                    if (promotion.status !== "approved" || (goal > 0 && served >= goal)) return false;
+                    if (creatorBlogRef) {
+                        const blogSnapshot = await transaction.get(creatorBlogRef);
+                        if (!blogSnapshot.exists()) return false;
+                        transaction.update(creatorBlogRef, { adImpressions: increment(1) });
+                    }
+                    transaction.update(promotionRef, {
+                        impressions_served: served + 1,
+                        ...(goal > 0 && served + 1 >= goal ? { status: "expired" } : {})
+                    });
+                    return true;
+                });
             }
             
             const MAX_CLICKS_PER_DAY = 3; // A reasonable limit
@@ -329,7 +353,6 @@
             sessionViews++;
             sessionStorage.setItem('viyou_video_views', sessionViews);
 
-            window.userAdImpressionTracked = false;
             let preRollAdToPlay = null;
             
             // VAST ads have priority. Check if it's time to play an ad.
@@ -414,6 +437,9 @@
                                             </div>
                                         <div class="settings-item nav-item" onclick="window.openReportModal('${blogId}'); document.getElementById('settings-menu').classList.remove('show');">
                                             <span style="display: flex; align-items: center; color: #ef4444;"><i data-lucide="flag" style="width: 16px; height: 16px; margin-right: 10px;"></i> Report</span>
+                                        </div>
+                                        <div class="settings-item nav-item" onclick="window.submitCopyrightClaim('${blogId}'); document.getElementById('settings-menu').classList.remove('show');">
+                                            <span style="display: flex; align-items: center; color: #ef4444;"><i data-lucide="shield-alert" style="width: 16px; height: 16px; margin-right: 10px;"></i> Copyright Claim</span>
                                         </div>
                                         </div>
 
@@ -537,6 +563,7 @@
                 const videoElement = document.getElementById('custom-video');
                 const adOverlay = document.getElementById('ad-overlay');
                 const controlsContainer = document.querySelector('.controls');
+                let activeAdTimeListeners = [];
 
                 // Play Next Video Logic
                 const playNextVideo = () => {
@@ -563,6 +590,8 @@
                 };
 
                 const playMainVideo = () => {
+                    activeAdTimeListeners.forEach(listener => videoElement.removeEventListener('timeupdate', listener));
+                    activeAdTimeListeners = [];
                     if (adOverlay) adOverlay.style.display = 'none';
                     if (controlsContainer) controlsContainer.style.display = 'flex';
                     videoElement.src = videoSrc;
@@ -593,18 +622,6 @@
                         const adVideoUrl = mediaFileNode.textContent.trim();
                         const clickUrl = clickThroughNode ? clickThroughNode.textContent.trim() : null;
 
-                        // Fire impression trackers
-                        impressionNodes.forEach(node => {
-                            if (node.textContent) {
-                                try { navigator.sendBeacon(node.textContent.trim()); } catch(e) { console.error("Beacon error:", e); }
-                            }
-                        });
-                        
-                        // Track Ad View (Impression) for Creator
-                        if (isAuthorMonetized) {
-                            updateDoc(doc(db, "blogs", blogId), { adImpressions: increment(1) }).catch(e => console.error(e));
-                        }
-
                         videoElement.src = adVideoUrl;
                         if (adOverlay) adOverlay.style.display = 'block';
                         if (controlsContainer) controlsContainer.style.display = 'none';
@@ -619,13 +636,49 @@
 
                         const adSkipBtn = document.getElementById('ad-skip-btn');
                         const adCountdown = document.getElementById('ad-countdown');
-                        let skipTimer = 5; // Default skip time
-                        if (adCountdown) { adCountdown.style.display = 'block'; adCountdown.innerText = `Skip in ${skipTimer}`; }
+                        if (adCountdown) { adCountdown.style.display = 'block'; adCountdown.innerText = 'Skip in 5'; }
                         if (adSkipBtn) adSkipBtn.style.display = 'none';
 
-                        const skipInterval = setInterval(() => { if (--skipTimer <= 0) { clearInterval(skipInterval); if (adCountdown) adCountdown.style.display = 'none'; if (adSkipBtn) adSkipBtn.style.display = 'block'; } else if (adCountdown) adCountdown.innerText = `Skip in ${skipTimer}`; }, 1000);
-                        if (adSkipBtn) adSkipBtn.onclick = (e) => { e.stopPropagation(); clearInterval(skipInterval); playMainVideo(); };
-                        videoElement.onended = () => { clearInterval(skipInterval); playMainVideo(); };
+                        let adImpressionCounted = false;
+                        let adImpressionPending = false;
+                        let vastTrackersSent = false;
+                        let lastCreatorImpressionAttemptTime = -1;
+                        const trackVastImpression = async () => {
+                            if (videoElement.paused || videoElement.currentTime < 5) return;
+                            if (!vastTrackersSent) {
+                                vastTrackersSent = true;
+                                impressionNodes.forEach(node => {
+                                    if (node.textContent) {
+                                        try { navigator.sendBeacon(node.textContent.trim()); } catch (error) { console.error("VAST beacon error:", error); }
+                                    }
+                                });
+                            }
+                            if (adImpressionCounted || adImpressionPending || !isAuthorMonetized) return;
+                            if (videoElement.currentTime - lastCreatorImpressionAttemptTime < 1) return;
+                            lastCreatorImpressionAttemptTime = videoElement.currentTime;
+                            adImpressionPending = true;
+                            try {
+                                await updateDoc(doc(db, "blogs", blogId), { adImpressions: increment(1) });
+                                adImpressionCounted = true;
+                            } catch (error) {
+                                console.error("Failed to record verified VAST impression:", error);
+                            } finally {
+                                adImpressionPending = false;
+                            }
+                        };
+                        const updateSkipAvailability = () => {
+                            trackVastImpression();
+                            if (videoElement.currentTime >= 5) {
+                                if (adCountdown) adCountdown.style.display = 'none';
+                                if (adSkipBtn) adSkipBtn.style.display = 'block';
+                            } else if (adCountdown) {
+                                adCountdown.innerText = `Skip in ${Math.ceil(5 - videoElement.currentTime)}`;
+                            }
+                        };
+                        videoElement.addEventListener('timeupdate', updateSkipAvailability);
+                        activeAdTimeListeners.push(updateSkipAvailability);
+                        if (adSkipBtn) adSkipBtn.onclick = (e) => { e.stopPropagation(); playMainVideo(); };
+                        videoElement.onended = playMainVideo;
                         handleAutoPlayUI(videoElement.play());
                     } catch (error) { console.error("Error processing VAST ad:", error); playMainVideo(); }
                 }
@@ -636,19 +689,29 @@
                     videoElement.src = preRollAdToPlay.mediaData;
                     if (adOverlay) adOverlay.style.display = 'block';
                     if (controlsContainer) controlsContainer.style.display = 'none';
-                    
-                    if (!window.userAdImpressionTracked) {
-                        if (preRollAdToPlay.impressions_served + 1 >= preRollAdToPlay.impressions_goal) {
-                            updateDoc(doc(db, "promotions", preRollAdToPlay.id), { impressions_served: increment(1), status: 'expired' }).catch(e => console.error(e));
-                        } else {
-                            updateDoc(doc(db, "promotions", preRollAdToPlay.id), { impressions_served: increment(1) }).catch(e => console.error(e));
+                    let adImpressionCounted = false;
+                    let adImpressionPending = false;
+                    let lastImpressionAttemptTime = -1;
+                    const trackVerifiedPromotionImpression = async () => {
+                        if (adImpressionCounted || adImpressionPending || videoElement.paused || videoElement.currentTime < 5) return;
+                        if (videoElement.currentTime - lastImpressionAttemptTime < 1) return;
+                        lastImpressionAttemptTime = videoElement.currentTime;
+                        adImpressionPending = true;
+                        try {
+                            const counted = await recordPromotionImpression(
+                                preRollAdToPlay.id,
+                                isAuthorMonetized ? blogId : null
+                            );
+                            if (counted) preRollAdToPlay.impressions_served = (Number(preRollAdToPlay.impressions_served) || 0) + 1;
+                            adImpressionCounted = true;
+                        } catch (error) {
+                            console.error("Failed to record verified pre-roll impression:", error);
+                        } finally {
+                            adImpressionPending = false;
                         }
-                        preRollAdToPlay.impressions_served += 1; // local update
-                        
-                        if (isAuthorMonetized) updateDoc(docRef, { adImpressions: increment(1) }).catch(e => console.error(e));
-                        
-                        window.userAdImpressionTracked = true;
-                    }
+                    };
+                    videoElement.addEventListener('timeupdate', trackVerifiedPromotionImpression);
+                    activeAdTimeListeners.push(trackVerifiedPromotionImpression);
 
                     const adActionBtn = document.getElementById('ad-action-btn');
                     const adSkipBtn = document.getElementById('ad-skip-btn');
@@ -663,28 +726,31 @@
                         };
                     }
 
-                    let skipTimer = 5;
-                    const skipInterval = setInterval(() => {
-                        skipTimer--;
-                        if (skipTimer <= 0) {
-                            clearInterval(skipInterval);
+                    if (adCountdown) {
+                        adCountdown.style.display = 'block';
+                        adCountdown.innerText = 'Skip in 5';
+                    }
+                    if (adSkipBtn) adSkipBtn.style.display = 'none';
+                    const updatePromotionSkip = () => {
+                        if (videoElement.currentTime >= 5) {
                             if (adCountdown) adCountdown.style.display = 'none';
                             if (adSkipBtn) adSkipBtn.style.display = 'block';
-                        } else {
-                            if (adCountdown) adCountdown.innerText = `Skip in ${skipTimer}`;
+                        } else if (adCountdown) {
+                            adCountdown.style.display = 'block';
+                            adCountdown.innerText = `Skip in ${Math.ceil(5 - videoElement.currentTime)}`;
                         }
-                    }, 1000);
+                    };
+                    videoElement.addEventListener('timeupdate', updatePromotionSkip);
+                    activeAdTimeListeners.push(updatePromotionSkip);
 
                     if (adSkipBtn) {
                         adSkipBtn.onclick = (e) => {
                             e.stopPropagation();
-                            clearInterval(skipInterval);
                             playMainVideo();
                         };
                     }
 
                     videoElement.onended = () => {
-                        clearInterval(skipInterval);
                         playMainVideo();
                     };
                     handleAutoPlayUI(videoElement.play());
@@ -1761,6 +1827,7 @@
                     if (reason) {
                 try {
                     await addDoc(collection(db, "copyright_claims"), {
+                        contentType: 'video',
                         blogId: id,
                         claimerUid: auth.currentUser.uid,
                         reason: reason,
@@ -1809,7 +1876,7 @@
                         if (!reason) { await window.viyouAlert("Please specify your reason."); btn.disabled = false; btn.innerText = 'Report'; return; }
                     }
             try {
-                await addDoc(collection(db, "reports"), { blogId: id, reporterUid: auth.currentUser.uid, reason: reason, date: new Date().toISOString() });
+                await addDoc(collection(db, "reports"), { contentType: 'video', contentId: id, blogId: id, reporterUid: auth.currentUser.uid, reason: reason, date: new Date().toISOString() });
                         await window.viyouAlert("Report submitted successfully. We will review it.");
                         document.getElementById('report-modal').style.display = 'none';
                     } catch(err) { console.error(err); await window.viyouAlert("Error submitting report."); }

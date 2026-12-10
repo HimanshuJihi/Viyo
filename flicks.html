@@ -171,11 +171,58 @@
             touch-action: pan-y;
             will-change: transform, opacity;
         }
+        .drama-custom-controls {
+            position: absolute;
+            left: max(16px, calc(50% - 310px));
+            right: max(16px, calc(50% - 310px));
+            bottom: env(safe-area-inset-bottom);
+            z-index: 5;
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            min-height: 42px;
+            padding: 4px 0;
+            box-sizing: border-box;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            backdrop-filter: none;
+            opacity: 0;
+            transition: opacity .18s ease;
+            text-shadow: 0 1px 4px #000;
+        }
+        .drama-playlist-slide:hover .drama-custom-controls,
+        .drama-custom-controls:focus-within,
+        .drama-custom-controls.visible { opacity: 1; }
+        .drama-custom-controls[hidden] { display: none; }
+        .drama-custom-controls button {
+            width: 34px;
+            height: 34px;
+            flex: 0 0 34px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            background: transparent;
+            color: #fff;
+            font-size: 16px;
+            line-height: 34px;
+            text-align: center;
+            cursor: pointer;
+        }
+        .drama-custom-controls button:hover,
+        .drama-custom-controls button:focus-visible { background: rgba(255,255,255,.16); outline: none; }
+        .drama-custom-progress {
+            flex: 1 1 auto;
+            min-width: 40px;
+            height: 4px;
+            accent-color: #ff0050;
+            cursor: pointer;
+        }
         .drama-slide-overlay {
             position: absolute;
             left: max(16px, calc(50% - 310px));
             right: max(16px, calc(50% - 310px));
-            bottom: 18px;
+            bottom: calc(62px + env(safe-area-inset-bottom));
             z-index: 2;
             text-shadow: 0 2px 6px #000;
         }
@@ -224,7 +271,7 @@
             position: absolute;
             left: max(16px, calc(50% - 310px));
             right: max(16px, calc(50% - 310px));
-            bottom: 18px;
+            bottom: calc(62px + env(safe-area-inset-bottom));
             z-index: 4;
             display: flex;
             flex-direction: column;
@@ -299,6 +346,11 @@
             backdrop-filter: blur(5px);
         }
         .drama-slide-action button:hover { background: rgba(0,0,0,.78); }
+        #report-modal.report-modal {
+            box-sizing: border-box;
+            overflow-y: auto;
+            padding: 20px;
+        }
         .drama-feed-message {
             display: flex;
             align-items: center;
@@ -491,22 +543,23 @@
     </div>
 
 <!-- Report Modal -->
-<div id="report-modal" class="lightbox-modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.9); z-index:2000; align-items:center; justify-content:center; flex-direction: column;" onclick="if(event.target === this) document.getElementById('report-modal').style.display='none'">
-    <div style="background: #1e1e1e; padding: 20px; border-radius: 8px; max-width: 400px; width: 90%; color: white; position: relative; margin: auto; border: 1px solid #444;">
+<div id="report-modal" class="lightbox-modal report-modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.9); z-index:2000; align-items:center; justify-content:center; flex-direction: column;" onclick="if(event.target === this) document.getElementById('report-modal').style.display='none'">
+    <div class="report-modal-card" role="dialog" aria-modal="true" aria-labelledby="report-modal-title">
         <span class="close-lightbox" onclick="document.getElementById('report-modal').style.display='none'" style="top: 10px; right: 15px; font-size: 24px; position: absolute; cursor: pointer;">&times;</span>
-        <h2 style="margin-top: 0; color: #ef4444; font-size: 1.5rem; text-align: left;"><i data-lucide="flag"></i> Report Content</h2>
+        <h2 id="report-modal-title" style="color: #ef4444; font-size: 1.5rem;"><i data-lucide="flag"></i> Report Content</h2>
+        <p class="report-modal-description">Choose the reason that best describes the issue. Reports are reviewed by our team.</p>
         <form id="report-form" onsubmit="window.submitReport(event)">
             <input type="hidden" id="report-blog-id">
-            <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; text-align: left;">
-                <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Sexual content"> Sexual content</label>
-                <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Violent or repulsive content"> Violent or repulsive content</label>
-                <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Hateful or abusive content"> Hateful or abusive content</label>
-                <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Harassment or bullying"> Harassment or bullying</label>
-                <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Spam or misleading"> Spam or misleading</label>
-                <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="custom" id="report-reason-custom"> Other (Please specify):</label>
-                <input type="text" id="report-custom-text" placeholder="Write your reason..." style="width: 100%; padding: 10px; border-radius: 4px; border: 1px solid #444; background: #333; color: white; margin-top: 5px; display: none;">
+            <div class="report-options">
+                <label class="report-option"><input type="radio" name="report-reason" value="Sexual content"> Sexual content</label>
+                <label class="report-option"><input type="radio" name="report-reason" value="Violent or repulsive content"> Violent or repulsive content</label>
+                <label class="report-option"><input type="radio" name="report-reason" value="Hateful or abusive content"> Hateful or abusive content</label>
+                <label class="report-option"><input type="radio" name="report-reason" value="Harassment or bullying"> Harassment or bullying</label>
+                <label class="report-option"><input type="radio" name="report-reason" value="Spam or misleading"> Spam or misleading</label>
+                <label class="report-option"><input type="radio" name="report-reason" value="custom" id="report-reason-custom"> Other (Please specify):</label>
+                <input type="text" id="report-custom-text" placeholder="Write your reason..." style="border-radius: 8px; border: 1px solid #444; background: #333; color: white; display: none;">
             </div>
-            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+            <div class="report-actions">
                 <button type="button" class="btn feed-btn" style="background-color: #6c757d; border:none;" onclick="document.getElementById('report-modal').style.display='none'">Cancel</button>
                 <button type="submit" class="btn feed-btn" style="background-color: #ef4444; border:none;" id="report-submit-btn">Report</button>
             </div>
@@ -548,6 +601,19 @@
         };
         const dramaPlaylistFeed = document.getElementById('drama-playlist-feed');
         const dramaPlaylistStatus = document.getElementById('drama-playlist-status');
+        dramaPlaylistFeed.addEventListener('touchmove', event => {
+            if (isDramaAdScrollLocked(activeDramaSlide)) event.preventDefault();
+        }, { passive: false });
+        dramaPlaylistFeed.addEventListener('wheel', event => {
+            if (isDramaAdScrollLocked(activeDramaSlide)) event.preventDefault();
+        }, { passive: false });
+        dramaPlaylistFeed.addEventListener('scroll', () => {
+            if (!isDramaAdScrollLocked(activeDramaSlide) || !activeDramaSlide) return;
+            const activeOffset = activeDramaSlide.offsetTop;
+            if (Math.abs(dramaPlaylistFeed.scrollTop - activeOffset) > 2) {
+                dramaPlaylistFeed.scrollTop = activeOffset;
+            }
+        }, { passive: true });
         let resolveDramaAuthState;
         const dramaAuthStateReady = new Promise(resolve => { resolveDramaAuthState = resolve; });
         let dramaPlaylistsLoadPromise = null;
@@ -634,6 +700,7 @@
             const items = slide.dramaItems;
             if (!items || itemIndex < 0 || itemIndex >= items.length) return;
             const video = slide.querySelector('.drama-slide-video');
+            const customControls = slide.querySelector('.drama-custom-controls');
             const title = slide.querySelector('.drama-slide-episode-title');
             const counter = slide.querySelector('.drama-slide-counter');
             const regularOverlay = slide.querySelector('.drama-slide-overlay');
@@ -663,20 +730,28 @@
                     visitLink.removeAttribute('href');
                 }
                 video.controls = false;
+                if (customControls) customControls.hidden = true;
+                applyDramaAdScrollLock(slide, true);
                 video.dataset.adImpressionCounted = '';
                 video.dataset.adImpressionPending = '';
             } else {
                 title.textContent = episode.title || `F-D EP.${episode.episodeNumber || 1}`;
                 counter.textContent = `${episode.episodeNumber || 1} / ${slide.dramaEpisodes.length}  ·  Swipe up: next playlist  ·  Swipe left: next episode`;
-                video.controls = true;
+                video.controls = false;
+                if (customControls) customControls.hidden = false;
+                applyDramaAdScrollLock(slide, false);
             }
             updateDramaEpisodeActions(slide);
             const updateVideo = () => {
                 video.pause();
                 video.src = isAd ? item.ad.mediaData : episode.video;
                 video.poster = slide.dataset.thumbnail || '';
-                video.load();
+                video.dataset.start = !isAd && Number(episode.startTime) > 0 ? String(episode.startTime) : '';
+                video.dataset.end = !isAd && Number(episode.endTime) > Number(episode.startTime || 0)
+                    ? String(episode.endTime)
+                    : '';
                 video.dataset.episodeIndex = String(itemIndex);
+                video.load();
             };
             const shouldAnimate = direction !== 0 && slide === activeDramaSlide && video.dataset.episodeIndex !== undefined && !video.dataset.transitioning;
             if (!shouldAnimate) {
@@ -714,10 +789,33 @@
             }, 150);
         }
 
+        function isDramaAdScrollLocked(slide) {
+            if (!slide) return false;
+            const item = currentDramaItem(slide);
+            if (item?.kind !== 'ad') return false;
+            const video = slide.querySelector('.drama-slide-video');
+            const skipAfter = Number(item.ad.skipAfter) === 10 ? 10 : 5;
+            return !video || video.currentTime < skipAfter;
+        }
+
+        function applyDramaAdScrollLock(slide, locked) {
+            if (!slide) return;
+            slide.dataset.adScrollLocked = locked ? 'true' : 'false';
+            const feed = document.getElementById('drama-playlist-feed');
+            if (!feed) return;
+            const activeLocked = document.querySelector('.drama-playlist-slide[data-ad-scroll-locked="true"]');
+            const shouldLock = Boolean(activeLocked);
+            feed.style.overflowY = shouldLock ? 'hidden' : '';
+            feed.style.scrollSnapType = shouldLock ? 'none' : '';
+            if (shouldLock) feed.classList.add('drama-ad-scroll-lock');
+            else feed.classList.remove('drama-ad-scroll-lock');
+        }
+
         function changeDramaEpisode(slide, direction, force = false) {
             if (slide.querySelector('.drama-slide-video').dataset.transitioning) return;
             if (!slide.querySelector('.drama-login-gate').hidden) return;
             const currentItem = currentDramaItem(slide);
+            if (isDramaAdScrollLocked(slide) && !force) return;
             if (currentItem?.kind === 'ad' && direction > 0 && !force) {
                 const skipAfter = Number(currentItem.ad.skipAfter) === 10 ? 10 : 5;
                 if (slide.querySelector('.drama-slide-video').currentTime < skipAfter) return;
@@ -743,6 +841,7 @@
         }
 
         function changeDramaPlaylist(slide, direction) {
+            if (isDramaAdScrollLocked(slide)) return;
             const target = direction > 0 ? slide.nextElementSibling : slide.previousElementSibling;
             if (target && target.classList.contains('drama-playlist-slide')) {
                 target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -994,6 +1093,39 @@
             document.getElementById('report-modal').style.display = 'flex';
         };
 
+        window.submitDramaCopyrightClaim = async function(slide) {
+            if (!auth.currentUser) {
+                await window.viyouAlert('Please login to submit a copyright claim!');
+                return;
+            }
+            if (slide.dramaPlaylist.isDemo) {
+                await window.viyouAlert('Demo episodes cannot receive copyright claims.');
+                return;
+            }
+            const episode = currentDramaEpisode(slide);
+            if (!episode) return;
+            const reason = await window.viyouPrompt(
+                'Please provide a reason or region for this Flicks Drama copyright claim:',
+                "It's my content..."
+            );
+            if (!reason?.trim()) return;
+            try {
+                await addDoc(collection(db, 'copyright_claims'), {
+                    contentType: 'flicks-drama',
+                    playlistId: slide.dataset.playlistId,
+                    episodeId: episode.id,
+                    contentId: episode.id,
+                    claimerUid: auth.currentUser.uid,
+                    reason: reason.trim(),
+                    date: new Date().toISOString()
+                });
+                await window.viyouAlert('Copyright claim submitted successfully. The admin will review it.');
+            } catch (error) {
+                console.error(error);
+                await window.viyouAlert('Error submitting copyright claim.');
+            }
+        };
+
         function recordDramaEpisodeView(slide, video) {
             const episode = currentDramaEpisode(slide);
             if (!episode) return;
@@ -1031,22 +1163,31 @@
 
         function recordDramaAdImpression(slide, video) {
             const item = currentDramaItem(slide);
-            if (item?.kind !== 'ad' || video.currentTime < 2 || !auth.currentUser) return;
+            if (item?.kind !== 'ad' || video.paused || video.currentTime < 5) return;
             const adKey = `${item.ad.id}_${slide.dataset.episodeIndex}`;
             if (video.dataset.adImpressionCounted === adKey || video.dataset.adImpressionPending === adKey) return;
+            if (video.dataset.adImpressionAttemptKey === adKey &&
+                video.currentTime - Number(video.dataset.adImpressionAttemptTime) < 1) return;
             video.dataset.adImpressionPending = adKey;
+            video.dataset.adImpressionAttemptKey = adKey;
+            video.dataset.adImpressionAttemptTime = String(video.currentTime);
             const promotionRef = doc(db, 'promotions', item.ad.id);
             const playlistRef = doc(db, 'playlists', slide.dataset.playlistId);
             runTransaction(db, async transaction => {
                 const promotion = await transaction.get(promotionRef);
                 if (!promotion.exists()) return false;
                 const data = promotion.data();
+                const served = Number(data.impressions_served) || 0;
+                const goal = Number(data.impressions_goal) || 0;
                 if (data.status !== 'approved' || data.type !== 'flicks_drama_ad' ||
-                    (Number(data.impressions_served) || 0) >= (Number(data.impressions_goal) || 0)) return false;
+                    (goal > 0 && served >= goal)) return false;
                 const playlist = await transaction.get(playlistRef);
                 if (!playlist.exists() || playlist.data().authorUid !== slide.dramaPlaylist.authorUid) return false;
                 const ratePerThousand = Number(data.ratePerThousand) || (Number(data.skipAfter) === 10 ? 400 : 300);
-                transaction.update(promotionRef, { impressions_served: (Number(data.impressions_served) || 0) + 1 });
+                transaction.update(promotionRef, {
+                    impressions_served: served + 1,
+                    ...(goal > 0 && served + 1 >= goal ? { status: 'expired' } : {})
+                });
                 transaction.update(playlistRef, {
                     flicksDramaAdViews: increment(1),
                     flicksDramaAdRevenue: increment(ratePerThousand / 1000)
@@ -1073,9 +1214,11 @@
             if (video.currentTime >= skipAfter) {
                 skipButton.hidden = false;
                 skipButton.textContent = 'Skip Ad';
+                applyDramaAdScrollLock(slide, false);
             } else {
                 skipButton.hidden = true;
                 skipButton.textContent = `Skip in ${Math.ceil(skipAfter - video.currentTime)}s`;
+                applyDramaAdScrollLock(slide, true);
             }
             recordDramaAdImpression(slide, video);
         }
@@ -1088,7 +1231,11 @@
                 startX = event.touches[0].clientX;
                 startY = event.touches[0].clientY;
             }, { passive: true });
+            slide.addEventListener('touchmove', event => {
+                if (isDramaAdScrollLocked(slide)) event.preventDefault();
+            }, { passive: false });
             slide.addEventListener('touchend', event => {
+                if (isDramaAdScrollLocked(slide)) return;
                 if (!event.changedTouches.length) return;
                 const deltaX = event.changedTouches[0].clientX - startX;
                 const deltaY = event.changedTouches[0].clientY - startY;
@@ -1144,11 +1291,102 @@
             const video = document.createElement('video');
             video.className = 'drama-slide-video';
             video.playsInline = true;
-            video.controls = true;
+            video.controls = false;
             video.preload = 'none';
             video.muted = true;
+            video.disablePictureInPicture = true;
+            video.setAttribute('disablePictureInPicture', '');
+            video.setAttribute('controlsList', 'nodownload noremoteplayback');
             video.setAttribute('aria-label', `${playlist.name || 'Flicks Drama'} video player`);
+            video.addEventListener('contextmenu', event => event.preventDefault());
             slide.appendChild(video);
+
+            const customControls = document.createElement('div');
+            customControls.className = 'drama-custom-controls visible';
+            customControls.setAttribute('aria-label', 'Flicks Drama player controls');
+
+            const playButton = document.createElement('button');
+            playButton.type = 'button';
+            playButton.className = 'drama-custom-play';
+            playButton.textContent = '▶';
+            playButton.setAttribute('aria-label', 'Play');
+
+            const progress = document.createElement('input');
+            progress.type = 'range';
+            progress.className = 'drama-custom-progress';
+            progress.min = '0';
+            progress.max = '1000';
+            progress.value = '0';
+            progress.setAttribute('aria-label', 'Video progress');
+
+            const muteButton = document.createElement('button');
+            muteButton.type = 'button';
+            muteButton.className = 'drama-custom-mute';
+            muteButton.textContent = '🔊';
+            muteButton.setAttribute('aria-label', 'Mute');
+
+            const fullscreenButton = document.createElement('button');
+            fullscreenButton.type = 'button';
+            fullscreenButton.className = 'drama-custom-fullscreen';
+            fullscreenButton.textContent = '⛶';
+            fullscreenButton.setAttribute('aria-label', 'Fullscreen');
+
+            const updatePlayButton = () => {
+                playButton.textContent = video.paused ? '▶' : '❚❚';
+                playButton.setAttribute('aria-label', video.paused ? 'Play' : 'Pause');
+            };
+            const updateMuteButton = () => {
+                muteButton.textContent = video.muted ? '🔇' : '🔊';
+                muteButton.setAttribute('aria-label', video.muted ? 'Unmute' : 'Mute');
+            };
+
+            playButton.addEventListener('click', event => {
+                event.stopPropagation();
+                if (video.paused) video.play().catch(() => {});
+                else video.pause();
+            });
+            progress.addEventListener('input', () => {
+                if (Number.isFinite(video.duration) && video.duration > 0) {
+                    video.currentTime = (Number(progress.value) / 1000) * video.duration;
+                }
+            });
+            muteButton.addEventListener('click', event => {
+                event.stopPropagation();
+                video.muted = !video.muted;
+                updateMuteButton();
+            });
+            fullscreenButton.addEventListener('click', event => {
+                event.stopPropagation();
+                if (document.fullscreenElement) {
+                    document.exitFullscreen?.().catch(() => {});
+                } else if (slide.requestFullscreen) {
+                    slide.requestFullscreen().catch(() => {});
+                } else if (video.webkitEnterFullscreen) {
+                    video.webkitEnterFullscreen();
+                }
+            });
+            video.addEventListener('play', updatePlayButton);
+            video.addEventListener('pause', updatePlayButton);
+            video.addEventListener('volumechange', updateMuteButton);
+            video.addEventListener('timeupdate', () => {
+                if (Number.isFinite(video.duration) && video.duration > 0) {
+                    progress.value = String(Math.round((video.currentTime / video.duration) * 1000));
+                }
+            });
+            video.addEventListener('loadedmetadata', () => {
+                progress.value = '0';
+                updateMuteButton();
+            });
+            video.addEventListener('click', event => {
+                event.stopPropagation();
+                if (video.paused) video.play().catch(() => {});
+                else video.pause();
+                customControls.classList.add('visible');
+                window.setTimeout(() => customControls.classList.remove('visible'), 1800);
+            });
+
+            customControls.append(playButton, progress, muteButton, fullscreenButton);
+            slide.appendChild(customControls);
 
             const overlay = document.createElement('div');
             overlay.className = 'drama-slide-overlay';
@@ -1291,6 +1529,7 @@
                 { className: 'drama-like-button', icon: 'heart', label: 'Like episode', countClass: 'drama-like-count', count: Array.isArray(episodes[0].likes) ? episodes[0].likes.length : 0, onClick: () => window.toggleDramaEpisodeLike(slide) },
                 { className: 'drama-comment-button', icon: 'message-circle', label: 'Episode comments', countClass: 'drama-comment-count', count: episodes[0].commentsCount || 0, onClick: () => window.openDramaComments(slide) },
                 { className: 'drama-save-button', icon: 'bookmark', label: 'Save playlist', count: null, onClick: () => window.toggleDramaPlaylistSave(slide) },
+                { className: 'drama-copyright-button', icon: 'shield-alert', label: 'Copyright claim', count: null, onClick: () => window.submitDramaCopyrightClaim(slide) },
                 { className: 'drama-report-button', icon: 'flag', label: 'Report episode', count: null, onClick: () => window.openDramaReport(slide) }
             ];
             actionButtons.forEach(({ className, icon, label, countClass, count, onClick }) => {
@@ -1319,8 +1558,20 @@
             });
             slide.appendChild(actions);
 
+            video.addEventListener('loadedmetadata', () => {
+                if (video.dataset.episodeIndex !== slide.dataset.episodeIndex) return;
+                const trimStart = Number(video.dataset.start) || 0;
+                if (trimStart > 0) video.currentTime = trimStart;
+            });
             video.addEventListener('timeupdate', () => {
                 if (video.dataset.transitioning || video.dataset.episodeIndex !== slide.dataset.episodeIndex) return;
+                const item = currentDramaItem(slide);
+                const trimEnd = item?.kind === 'episode' ? Number(item.episode.endTime) : 0;
+                const trimStart = item?.kind === 'episode' ? Number(item.episode.startTime) || 0 : 0;
+                if (trimEnd > trimStart && video.currentTime >= trimEnd) {
+                    video.pause();
+                    video.currentTime = trimEnd;
+                }
                 recordDramaEpisodeView(slide, video);
                 updateDramaAdPlayback(slide, video);
             });
@@ -1356,7 +1607,7 @@
             return slide;
         }
 
-        async function loadDramaPlaylists(preferredPlaylistId = null) {
+        async function loadDramaPlaylists(preferredPlaylistId = null, preferredEpisodeId = null, preferredEpisodeNumber = null) {
             if (dramaPlaylistsLoadPromise) return dramaPlaylistsLoadPromise;
             dramaPlaylistsLoadPromise = (async () => {
                 await dramaAuthStateReady;
@@ -1388,11 +1639,28 @@
                     communityLoadError = error;
                     console.error('Error loading published Flicks-Drama playlists:', error);
                 }
+                if (preferredPlaylistId && !playlistMap.has(preferredPlaylistId)) {
+                    try {
+                        const preferredSnapshot = await getDoc(doc(db, 'playlists', preferredPlaylistId));
+                        if (preferredSnapshot.exists()) {
+                            playlistMap.set(preferredSnapshot.id, {
+                                id: preferredSnapshot.id,
+                                ...preferredSnapshot.data()
+                            });
+                        }
+                    } catch (error) {
+                        communityLoadError = communityLoadError || error;
+                        console.error('Error loading the requested Flicks-Drama series:', error);
+                    }
+                }
                 let playlists = [...demoDramaPlaylists, ...Array.from(playlistMap.values()).filter(playlist => {
                     const isPublished = !playlist.status || playlist.status === 'published';
+                    const isRequestedBuildingSeries = playlist.id === preferredPlaylistId &&
+                        playlist.type === 'flicks-drama-building' && playlist.status === 'building';
                     const isPublic = playlist.visibility !== 'private' && playlist.visibility !== 'unlisted';
                     const isOwnPlaylist = auth.currentUser && auth.currentUser.uid === playlist.authorUid;
-                    return isPublished && (isPublic || (isOwnPlaylist && playlist.id === preferredPlaylistId));
+                    return (isPublished || isRequestedBuildingSeries) &&
+                        (isPublic || (isOwnPlaylist && playlist.id === preferredPlaylistId));
                 }).filter(playlist => !demoDramaPlaylists.some(demo => demo.id === playlist.id))];
                 if (preferredPlaylistId) {
                     playlists.sort((a, b) => Number(b.id === preferredPlaylistId) - Number(a.id === preferredPlaylistId));
@@ -1440,6 +1708,15 @@
                 if (preferredPlaylistId) {
                     const preferredSlide = playlistSlides.find(slide => slide.dataset.playlistId === preferredPlaylistId);
                     if (preferredSlide) {
+                        const preferredItemIndex = preferredSlide.dramaItems.findIndex(item =>
+                            item.kind === 'episode' && (
+                                (preferredEpisodeId && item.episode.id === preferredEpisodeId) ||
+                                (preferredEpisodeNumber && Number(item.episode.episodeNumber) === Number(preferredEpisodeNumber))
+                            ));
+                        if (preferredItemIndex >= 0) {
+                            preferredSlide.dataset.episodeIndex = String(preferredItemIndex);
+                            setDramaEpisode(preferredSlide, preferredItemIndex);
+                        }
                         preferredSlide.scrollIntoView({ block: 'start' });
                         setActiveDramaSlide(preferredSlide);
                     }
@@ -1450,10 +1727,10 @@
             return dramaPlaylistsLoadPromise;
         }
 
-        window.openDramaPlaylist = function(playlistId) {
+        window.openDramaPlaylist = function(playlistId, episodeId = null, episodeNumber = null) {
             window.switchFlicksMode('drama', false);
             dramaPlaylistsLoadPromise = null;
-            return loadDramaPlaylists(playlistId);
+            return loadDramaPlaylists(playlistId, episodeId, episodeNumber);
         };
 
         document.addEventListener('keydown', event => {
@@ -1576,6 +1853,9 @@
                     
                     const hashtagRegex = /#(\w+)/g;
                     safeTitleHtml = safeTitleHtml.replace(hashtagRegex, '<a href="search.html?q=%23$1" style="color: #0d6efd; text-decoration: none; font-weight: bold;" onclick="event.stopPropagation()">#$1</a>');
+                    const dramaLinkHtml = flick.isDramaEpisode && flick.dramaPlaylistId && Number(flick.episodeNumber) > 0
+                        ? `<a href="flicks.html?dramaId=${encodeURIComponent(flick.dramaPlaylistId)}&ep=${Number(flick.episodeNumber)}" onclick="event.stopPropagation()" style="display:inline-flex; align-items:center; gap:6px; margin:0 0 8px; padding:6px 10px; border-radius:16px; color:#fff; background:rgba(255,255,255,.18); text-decoration:none; font-size:.8rem; font-weight:600;">Part ${Number(flick.episodeNumber)} · ${escapeHTML(flick.dramaName || 'Flicks Drama')} — Watch Series <span aria-hidden="true">›</span></a>`
+                        : '';
 
                     div.innerHTML = `
                         <video src="${flick.video}" loop playsinline muted preload="none" data-id="${flick.id}" data-start="${fStart}" data-end="${fEnd}"></video>
@@ -1592,6 +1872,7 @@
                                 </div>
                             </div>
                             <div style="pointer-events: auto; text-shadow: 1px 1px 3px rgba(0,0,0,0.9); color: white;">
+                                ${dramaLinkHtml}
                                 <div class="title" id="flick-title-${flick.id}" style="font-size: 0.95rem; line-height: 1.4; margin-bottom: 5px; cursor: pointer;" onclick="window.openFlickDescription('${flick.id}', event)">${safeTitleHtml}</div>
                                 ${showMoreHtml}
                                 
@@ -2096,13 +2377,36 @@
             });
 
             const urlParams = new URLSearchParams(window.location.search);
-            const dramaPlaylistId = urlParams.get('dramaPlaylistId');
+            const dramaPathMatch = window.location.pathname.match(/\/drama\/([^/]+)\/?$/);
+            let pathDramaId = null;
+            if (dramaPathMatch) {
+                try {
+                    pathDramaId = decodeURIComponent(dramaPathMatch[1]);
+                } catch (error) {
+                    console.warn('Invalid Flicks Drama path identifier:', error.message);
+                }
+            }
+            const dramaPlaylistId = urlParams.get('dramaPlaylistId') ||
+                urlParams.get('dramaId') ||
+                pathDramaId;
+            const dramaEpisodeId = urlParams.get('dramaEpisodeId');
+            const requestedEpisode = urlParams.get('ep');
+            const dramaEpisodeNumber = requestedEpisode && /^\d+$/.test(requestedEpisode)
+                ? Number(requestedEpisode)
+                : null;
+            const openDramaMode = urlParams.get('mode') === 'drama' || !!dramaPlaylistId;
             if (urlParams.get('view') === 'history') {
                 window.navigateTo('history');
                 loadFlicks(); 
             } else {
                 loadFlicks();
-                if (dramaPlaylistId) window.openDramaPlaylist(dramaPlaylistId);
+                if (openDramaMode) {
+                    if (dramaPlaylistId) window.openDramaPlaylist(dramaPlaylistId, dramaEpisodeId, dramaEpisodeNumber);
+                    else {
+                        window.switchFlicksMode('drama', false);
+                        loadDramaPlaylists();
+                    }
+                }
             }
         });
 
@@ -2582,11 +2886,12 @@
                     contentType: 'flicks-drama-episode',
                     playlistId: pendingDramaReport.playlistId,
                     episodeId: pendingDramaReport.episodeId,
+                    contentId: pendingDramaReport.episodeId,
                     reporterUid: auth.currentUser.uid,
                     reason,
                     date: new Date().toISOString()
                 }
-                : { blogId: id, reporterUid: auth.currentUser.uid, reason, date: new Date().toISOString() };
+                : { contentType: 'flicks', contentId: id, blogId: id, reporterUid: auth.currentUser.uid, reason, date: new Date().toISOString() };
             await addDoc(collection(db, "reports"), report);
                     pendingDramaReport = null;
                     window.viyouAlert("Report submitted successfully. We will review it.");

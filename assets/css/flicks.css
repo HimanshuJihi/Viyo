@@ -71,3 +71,112 @@
         .theme-option:hover { transform: scale(1.05); }
         .theme-option.active { border: 2px solid #f59e0b; box-shadow: 0 0 12px rgba(245, 158, 11, 0.4); transform: scale(1.02); }
         .theme-btn { background: none; border: none; color: #fff; font-size: 1.2rem; cursor: pointer; padding: 5px; }
+
+        #report-modal.report-modal {
+            z-index: 12000 !important;
+            box-sizing: border-box;
+            padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        #report-modal.report-modal .report-modal-card {
+            width: min(440px, calc(100vw - 32px)) !important;
+            max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+            overflow-y: auto;
+            box-sizing: border-box;
+            position: relative;
+            flex-shrink: 0;
+            padding: 24px;
+            border: 1px solid rgba(255,255,255,.12);
+            border-radius: 16px;
+            background: #17191d;
+            color: #fff;
+            box-shadow: 0 24px 80px rgba(0,0,0,.62);
+        }
+        #report-modal.report-modal .report-modal-card h2 {
+            margin: 0 42px 18px 0;
+            text-align: left;
+            line-height: 1.25;
+            font-size: 1.45rem;
+        }
+        #report-modal.report-modal .report-modal-description {
+            margin: -8px 0 18px;
+            color: #aeb5c0;
+            font-size: .92rem;
+            line-height: 1.45;
+        }
+        #report-modal.report-modal .report-options {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 7px;
+            margin: 0 0 18px;
+        }
+        #report-modal.report-modal .report-option {
+            width: 100%;
+            min-width: 0;
+            min-height: 44px;
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            box-sizing: border-box;
+            padding: 9px 12px;
+            border: 1px solid rgba(255,255,255,.1);
+            border-radius: 9px;
+            background: rgba(255,255,255,.035);
+            color: #e7eaf0;
+            line-height: 1.35;
+            text-align: left;
+            cursor: pointer;
+            transition: border-color .15s ease, background .15s ease;
+        }
+        #report-modal.report-modal .report-option:hover {
+            border-color: rgba(239,68,68,.55);
+            background: rgba(239,68,68,.07);
+        }
+        #report-modal.report-modal .report-option:has(input:checked) {
+            border-color: rgba(239,68,68,.75);
+            background: rgba(239,68,68,.1);
+        }
+        #report-modal.report-modal .report-option input[type="radio"] {
+            display: block;
+            flex: 0 0 18px;
+            width: 18px !important;
+            min-width: 18px;
+            height: 18px;
+            margin: 0 !important;
+            padding: 0 !important;
+            box-sizing: border-box;
+            accent-color: #ef4444;
+        }
+        #report-modal.report-modal #report-custom-text {
+            width: 100%;
+            min-height: 42px;
+            box-sizing: border-box;
+            margin: 7px 0 0;
+            padding: 10px 12px;
+            color: #f3f4f6;
+            font: inherit;
+        }
+        #report-modal.report-modal .report-actions {
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 10px;
+        }
+        #report-modal.report-modal .report-actions button {
+            min-width: 100px;
+            min-height: 40px;
+            border: 0;
+            border-radius: 8px;
+            font: inherit;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        #report-modal.report-modal .report-actions button[type="button"] {
+            color: #e5e7eb;
+            background: #353941 !important;
+        }
+        #report-modal.report-modal .report-actions button[type="submit"] {
+            color: #fff;
+            background: #dc3545 !important;
+        }

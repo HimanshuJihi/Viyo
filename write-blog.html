@@ -249,6 +249,24 @@
                     <input type="file" id="thumbnail-upload" accept="image/*">
                     <img id="thumbnail-preview" src="" style="max-height: 150px; display: none; margin-top: 10px; border-radius: 8px; border: 1px solid #555;">
                 </div>
+                <div id="flick-drama-link-panel" class="form-group" style="display: none; padding: 15px; border: 1px solid rgba(245,158,11,0.3); border-radius: 10px; background: rgba(245,158,11,0.06);">
+                    <label for="flick-drama-series-select">Link to Series / Flick-Drama</label>
+                    <select id="flick-drama-series-select">
+                        <option value="">Standalone Flick</option>
+                        <option value="create-new">Create New Drama</option>
+                    </select>
+                    <p style="margin: 7px 0 0; color: #aaa; font-size: 0.85rem;">A linked Flick appears in the regular Flicks feed. A series joins Flicks Drama after it has 5 episodes.</p>
+                    <div id="flick-drama-new-series-fields" style="display: none; margin-top: 14px;">
+                        <label for="flick-drama-series-title">Drama / Series Name</label>
+                        <input type="text" id="flick-drama-series-title" maxlength="100" placeholder="Enter the series name">
+                        <label for="flick-drama-series-description" style="margin-top: 10px;">Series Description (optional)</label>
+                        <textarea id="flick-drama-series-description" maxlength="10000" placeholder="Describe the story"></textarea>
+                        <label for="flick-drama-series-cover" style="margin-top: 10px;">Series Cover (9:16)</label>
+                        <input type="file" id="flick-drama-series-cover" accept="image/*">
+                        <p id="flick-drama-series-cover-status" class="drama-duration-status">Choose a vertical 9:16 cover image.</p>
+                    </div>
+                    <p id="flick-drama-series-status" style="display: none; margin: 10px 0 0; color: #fbbf24; font-size: 0.85rem;"></p>
+                </div>
                 
                 <!-- Audio Remix Permission Toggle -->
                 <div class="form-group" id="audio-remix-group" style="background: rgba(16, 185, 129, 0.1); padding: 15px; border-radius: 8px; border: 1px solid rgba(16, 185, 129, 0.3); margin-top: 15px;">
@@ -511,7 +529,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, addDoc, doc, getDoc, updateDoc, setDoc, query, where, getDocs, orderBy, limit, arrayUnion, arrayRemove, increment, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, addDoc, doc, getDoc, updateDoc, setDoc, query, where, getDocs, orderBy, limit, arrayUnion, arrayRemove, increment, writeBatch, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
         import { firebaseConfig, storage } from "./firebase-config.js";
@@ -744,6 +762,7 @@
             const blogForm = document.getElementById('blogForm');
             if (type === 'flick-drama') {
                 ensureDramaEpisodeMinimum();
+                flickDramaLinkPanel.style.display = 'none';
                 dramaTab.style.color = 'white';
                 dramaTab.style.borderBottomColor = '#6366f1';
                 dramaTab.setAttribute('aria-pressed', 'true');
@@ -755,12 +774,15 @@
                 });
                 blogForm.style.display = 'none';
                 dramaPanel.style.display = 'block';
+                updateFlickDramaLinkFields();
                 return;
             }
 
             currentPostType = type;
             blogForm.style.display = '';
             dramaPanel.style.display = 'none';
+            flickDramaLinkPanel.style.display = type === 'flick' ? 'block' : 'none';
+            updateFlickDramaLinkFields();
             document.getElementById('video-upload').value = ''; // Clear video input to enforce new ratio validation
             
             document.getElementById('video-preview').style.display = 'none';
@@ -850,6 +872,228 @@
         const dramaEpisodeList = document.getElementById('drama-episode-list');
         const dramaEpisodeDurations = new WeakMap();
         let isPublishingDramaPlaylist = false;
+        const flickDramaSeriesSelect = document.getElementById('flick-drama-series-select');
+        const flickDramaSeriesById = new Map();
+        const flickDramaLinkPanel = document.getElementById('flick-drama-link-panel');
+        const flickDramaNewSeriesFields = document.getElementById('flick-drama-new-series-fields');
+
+        function updateFlickDramaLinkFields() {
+            const selection = flickDramaSeriesSelect.value;
+            const panelActive = flickDramaLinkPanel.style.display !== 'none';
+            const isCreating = panelActive && currentPostType === 'flick' && selection === 'create-new';
+            flickDramaNewSeriesFields.style.display = isCreating ? 'block' : 'none';
+            document.getElementById('flick-drama-series-status').style.display =
+                panelActive && selection && !isCreating ? 'block' : 'none';
+            document.getElementById('flick-drama-series-title').required = isCreating;
+            document.getElementById('flick-drama-series-cover').required = isCreating;
+            const status = document.getElementById('flick-drama-series-status');
+            if (selection && !isCreating) {
+                const series = flickDramaSeriesById.get(selection);
+                status.textContent = series
+                    ? `${Number(series.episodeCount) || 0} episodes. The next upload will be Part ${(Number(series.episodeCount) || 0) + 1}.`
+                    : 'Loading series details...';
+            }
+        }
+
+        async function loadOwnedFlickDramaSeries(uid) {
+            flickDramaSeriesById.clear();
+            flickDramaSeriesSelect.replaceChildren(
+                new Option('Standalone Flick', ''),
+                new Option('Create New Drama', 'create-new')
+            );
+            updateFlickDramaLinkFields();
+            try {
+                const snapshot = await getDocs(query(
+                    collection(db, 'playlists'),
+                    where('authorUid', '==', uid)
+                ));
+                const series = snapshot.docs
+                    .map(seriesDoc => ({ id: seriesDoc.id, ...seriesDoc.data() }))
+                    .filter(item =>
+                        (item.type === 'flicks-drama' ||
+                            item.type === 'flicks-drama-building' ||
+                            item.category === 'Flicks Drama') &&
+                        item.visibility === 'public'
+                    )
+                    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+                series.forEach(item => {
+                    flickDramaSeriesById.set(item.id, item);
+                    const count = Number(item.episodeCount) || 0;
+                    const state = item.status === 'published' ? 'Published' : 'Building';
+                    flickDramaSeriesSelect.add(new Option(
+                        `${item.name || 'Untitled series'} · ${count} episodes · ${state}`,
+                        item.id
+                    ));
+                });
+                updateFlickDramaLinkFields();
+            } catch (error) {
+                console.error('Unable to load your Flicks Drama series:', error);
+                showToast('Could not load your existing series. Please try again.', 'error');
+            }
+        }
+
+        flickDramaSeriesSelect.addEventListener('change', updateFlickDramaLinkFields);
+
+        document.getElementById('flick-drama-series-cover').addEventListener('change', async event => {
+            const file = event.target.files[0];
+            const status = document.getElementById('flick-drama-series-cover-status');
+            if (!file) return;
+            if (file.type && !file.type.startsWith('image/')) {
+                status.textContent = 'Please select an image file.';
+                status.style.color = '#fca5a5';
+                event.target.value = '';
+                return;
+            }
+            try {
+                const dimensions = await readDramaImageDimensions(file);
+                if (!isDramaVerticalRatio(dimensions.width, dimensions.height)) {
+                    status.textContent = 'Series cover must use a 9:16 vertical ratio.';
+                    status.style.color = '#fca5a5';
+                    event.target.value = '';
+                    return;
+                }
+                status.textContent = 'Valid 9:16 series cover.';
+                status.style.color = '#86efac';
+            } catch (error) {
+                status.textContent = error.message;
+                status.style.color = '#fca5a5';
+                event.target.value = '';
+            }
+        });
+
+        async function saveFlickToDramaSeries({
+            selection,
+            blogRef,
+            blogData,
+            videoDuration,
+            startTime,
+            endTime,
+            authorName,
+            authorPhoto,
+            seriesTitle,
+            seriesDescription,
+            seriesCoverFile
+        }) {
+            const user = auth.currentUser;
+            if (!user) throw new Error('Please sign in again before linking this Flick to a series.');
+            let playlistRef;
+            let coverImage = '';
+            let newSeries = null;
+            if (selection === 'create-new') {
+                const safeCoverName = seriesCoverFile.name.replace(/[^a-zA-Z0-9._-]/g, '') || 'series-cover';
+                const coverRef = ref(storage, `user_images/${user.uid}/drama_cover_${Date.now()}_${safeCoverName}`);
+                const upload = await uploadBytesResumable(coverRef, seriesCoverFile, {
+                    contentType: seriesCoverFile.type || 'image/jpeg'
+                });
+                coverImage = await getDownloadURL(upload.ref);
+                playlistRef = doc(collection(db, 'playlists'));
+                newSeries = {
+                    authorUid: user.uid,
+                    authorName,
+                    authorPhoto: authorPhoto || '',
+                    name: seriesTitle,
+                    description: seriesDescription,
+                    coverImage,
+                    category: 'Flicks Drama Building',
+                    visibility: 'public',
+                    createdAt: blogData.date,
+                    items: [],
+                    flicksDramaViews: 0,
+                    flicksDramaAdViews: 0,
+                    flicksDramaAdRevenue: 0
+                };
+            } else {
+                playlistRef = doc(db, 'playlists', selection);
+            }
+
+            const episodeRef = doc(collection(db, 'playlists', playlistRef.id, 'episodes'));
+            return runTransaction(db, async transaction => {
+                let playlist;
+                let existingCount = 0;
+                if (newSeries) {
+                    playlist = newSeries;
+                } else {
+                    const playlistSnapshot = await transaction.get(playlistRef);
+                    if (!playlistSnapshot.exists()) {
+                        throw new Error('This series no longer exists. Reload the page and choose another series.');
+                    }
+                    playlist = playlistSnapshot.data();
+                    if (playlist.authorUid !== user.uid ||
+                        playlist.visibility !== 'public' ||
+                        !(playlist.type === 'flicks-drama' ||
+                            playlist.type === 'flicks-drama-building' ||
+                            playlist.category === 'Flicks Drama')) {
+                        throw new Error('You can only add episodes to your own Flicks Drama series.');
+                    }
+                    if (playlist.status && !['published', 'building'].includes(playlist.status)) {
+                        throw new Error('This series is not accepting new episodes.');
+                    }
+                    existingCount = Number(playlist.episodeCount) || 0;
+                }
+
+                const episodeNumber = existingCount + 1;
+                const nextEpisodeCount = episodeNumber;
+                const isQualified = playlist.status === 'published' || nextEpisodeCount >= 5;
+                const seriesName = newSeries ? newSeries.name : playlist.name;
+                const episode = {
+                    id: episodeRef.id,
+                    playlistId: playlistRef.id,
+                    dramaId: playlistRef.id,
+                    blogId: blogRef.id,
+                    flickId: blogRef.id,
+                    episodeNumber,
+                    title: blogData.title,
+                    titleLower: blogData.titleLower,
+                    category: 'Flicks Drama',
+                    type: 'flicks-drama',
+                    isDramaEpisode: true,
+                    video: blogData.video,
+                    duration: videoDuration,
+                    startTime,
+                    endTime,
+                    authorUid: user.uid,
+                    authorName,
+                    createdAt: blogData.date
+                };
+                const linkedBlog = {
+                    ...blogData,
+                    dramaId: playlistRef.id,
+                    dramaPlaylistId: playlistRef.id,
+                    dramaEpisodeId: episodeRef.id,
+                    dramaName: seriesName,
+                    episodeNumber,
+                    isDramaEpisode: true
+                };
+
+                if (newSeries) {
+                    transaction.set(playlistRef, {
+                        ...newSeries,
+                        type: isQualified ? 'flicks-drama' : 'flicks-drama-building',
+                        category: isQualified ? 'Flicks Drama' : 'Flicks Drama Building',
+                        status: isQualified ? 'published' : 'building',
+                        episodeCount: nextEpisodeCount,
+                        firstEpisodeId: episodeRef.id,
+                        firstEpisodeTitle: blogData.title,
+                        lastEpisodeAddedAt: blogData.date,
+                        ...(isQualified ? { qualifiedAt: blogData.date } : {})
+                    });
+                } else {
+                    transaction.update(playlistRef, {
+                        episodeCount: nextEpisodeCount,
+                        firstEpisodeId: existingCount === 0 ? episodeRef.id : playlist.firstEpisodeId || episodeRef.id,
+                        firstEpisodeTitle: existingCount === 0 ? blogData.title : playlist.firstEpisodeTitle || blogData.title,
+                        lastEpisodeAddedAt: blogData.date,
+                        type: isQualified ? 'flicks-drama' : 'flicks-drama-building',
+                        category: isQualified ? 'Flicks Drama' : 'Flicks Drama Building',
+                        status: isQualified ? 'published' : 'building',
+                        ...(isQualified && playlist.status !== 'published' ? { qualifiedAt: blogData.date } : {})
+                    });
+                }
+                transaction.set(episodeRef, episode);
+                transaction.set(blogRef, linkedBlog);
+                return { episodeNumber, seriesName, qualified: isQualified };
+            });
+        }
 
         function renderDramaEpisodes() {
             const episodeIndex = dramaEpisodeList.children.length;
@@ -1243,6 +1487,7 @@
                     window.location.href = "profile.html?requireUsername=true";
                     return;
                 }
+                await loadOwnedFlickDramaSeries(user.uid);
 
                 // Fetch Max Upload Size from Settings
                 try {
@@ -1811,6 +2056,39 @@
                 showToast("A video file is required for this post type!", 'error');
                 return;
             }
+            const dramaSeriesSelection = currentPostType === 'flick' ? flickDramaSeriesSelect.value : '';
+            if (dramaSeriesSelection) {
+                const visibility = document.getElementById('post-visibility')?.value || 'public';
+                if (editId) {
+                    showToast('Series links can only be added when publishing a new Flick.', 'error');
+                    return;
+                }
+                if (submissionStatus !== 'published' || visibility !== 'public') {
+                    showToast('Linked series episodes must be published publicly.', 'error');
+                    return;
+                }
+                if (dramaSeriesSelection === 'create-new') {
+                    const seriesTitle = document.getElementById('flick-drama-series-title').value.trim();
+                    const coverFile = document.getElementById('flick-drama-series-cover').files[0];
+                    if (!seriesTitle || !coverFile) {
+                        showToast('Enter a series name and choose a 9:16 cover image.', 'error');
+                        return;
+                    }
+                    try {
+                        const dimensions = await readDramaImageDimensions(coverFile);
+                        if (!isDramaVerticalRatio(dimensions.width, dimensions.height)) {
+                            showToast('Series cover must use a 9:16 vertical ratio.', 'error');
+                            return;
+                        }
+                    } catch (error) {
+                        showToast(error.message, 'error');
+                        return;
+                    }
+                } else if (!flickDramaSeriesById.has(dramaSeriesSelection)) {
+                    showToast('That series is unavailable. Reload your series list and try again.', 'error');
+                    return;
+                }
+            }
 
             // Validation for max 5 images
             if (currentPostType === 'blog' && imageInput.files.length > 5) {
@@ -1971,7 +2249,7 @@
                         }
 
                         // Create new blog
-                            const newBlogRef = await addDoc(collection(db, "blogs"), {
+                        const newBlogData = {
                             title: title,
                             titleLower: title.toLowerCase(),
                             category: category,
@@ -2005,9 +2283,28 @@
                                 mentionedUids: mentionedUids,
                                 mentionMap: mentionMap,
                                 keywords: keywords // Add keywords for searching
-                            });
+                        };
+                        const newBlogRef = doc(collection(db, "blogs"));
+                        if (dramaSeriesSelection) {
+                                await saveFlickToDramaSeries({
+                                    selection: dramaSeriesSelection,
+                                    blogRef: newBlogRef,
+                                    blogData: newBlogData,
+                                    videoDuration,
+                                    startTime: fStart,
+                                    endTime: fEnd,
+                                    authorName,
+                                    authorPhoto,
+                                    seriesTitle: document.getElementById('flick-drama-series-title').value.trim(),
+                                    seriesDescription: document.getElementById('flick-drama-series-description').value.trim(),
+                                    seriesCoverFile: document.getElementById('flick-drama-series-cover').files[0]
+                                });
+                                await loadOwnedFlickDramaSeries(auth.currentUser.uid);
+                        } else {
+                                await setDoc(newBlogRef, newBlogData);
+                        }
 
-                            if (submissionStatus === 'published' && mentionedUids.length > 0) {
+                        if (submissionStatus === 'published' && mentionedUids.length > 0) {
                                 for (const uid of mentionedUids) {
                                     if (uid !== auth.currentUser.uid) {
                                         await addDoc(collection(db, "notifications"), {

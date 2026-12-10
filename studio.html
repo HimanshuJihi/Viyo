@@ -81,9 +81,12 @@
         </aside>
         <main class="container">
         <div class="studio-topbar">
+        <div class="studio-heading-group">
+            <a href="index.html?view=profile" class="studio-mobile-back" aria-label="Back to profile"><i data-lucide="arrow-left"></i><span>Back</span></a>
             <div><p class="studio-kicker">Creator workspace</p><h1><i data-lucide="line-chart"></i> Creator Studio</h1><p class="studio-subtitle">A clear view of your audience, content and earnings.</p></div>
+        </div>
             <div class="studio-top-actions"><a href="write-blog.html" class="btn studio-create-btn"><i data-lucide="plus"></i> Create</a>
-            <select id="studio-time-filter" onchange="window.applyTimeFilter()" style="padding: 10px 15px; border-radius: 8px; background: rgba(0,0,0,0.5); color: white; border: 1px solid rgba(255,255,255,0.2); outline: none; font-family: 'Outfit', sans-serif; cursor: pointer; font-size: 1rem;">
+        <select id="studio-time-filter" class="studio-time-filter" onchange="window.applyTimeFilter()">
                 <option value="all">Lifetime</option>
                 <option value="7">Last 7 Days</option>
                 <option value="30">Last 30 Days</option>
@@ -105,9 +108,14 @@
                 <small style="color: #aaa;">Long Videos, Flicks &amp; Blogs; excludes Flicks Drama</small>
             </div>
             <div class="stat-card">
-                <h3>Ad Views</h3>
-                <p id="total-ad-views" style="color: #10b981;">...</p>
-                <small style="color: #aaa;">Video &amp; blog ads; excludes Flicks Drama</small>
+                <h3>Video Ad Views</h3>
+                <p id="total-video-ad-views" style="color: #10b981;">...</p>
+                <small style="color: #aaa;">Pre-roll ad impressions</small>
+            </div>
+            <div class="stat-card">
+                <h3>Blog Ad Views</h3>
+                <p id="total-blog-ad-views" style="color: #10b981;">...</p>
+                <small style="color: #aaa;">Blog miniplayer impressions</small>
             </div>
             <div class="stat-card">
                 <h3>Long Video Views</h3>
@@ -194,20 +202,22 @@
             </div>
             <p style="color: #aaa; font-size: 0.85rem; margin: -5px 0 12px;">The date filter selects content by publish date; displayed views are cumulative lifetime counts.</p>
             <div style="overflow-x: auto; max-height: 400px; overflow-y: auto; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); background: rgba(0,0,0,0.2);">
-                <table style="width: 100%; text-align: left; border-collapse: collapse; min-width: 600px;">
+                <table style="width: 100%; text-align: left; border-collapse: collapse; min-width: 820px;">
                     <thead style="position: sticky; top: 0; background: #1a1a1a; z-index: 10; box-shadow: 0 2px 5px rgba(0,0,0,0.5);">
                         <tr style="color: #aaa; font-size: 0.9rem;">
                             <th style="padding: 12px 10px; width: 40%;">Content</th>
                             <th style="padding: 12px 10px;">Date</th>
                             <th style="padding: 12px 10px;"><i data-lucide="eye" style="width: 14px;"></i> Views</th>
-                            <th style="padding: 12px 10px;"><i data-lucide="play" style="width: 14px;"></i> Ad Views</th>
+                            <th style="padding: 12px 10px;"><i data-lucide="play" style="width: 14px;"></i> Video Ad Views</th>
+                            <th style="padding: 12px 10px;"><i data-lucide="monitor-play" style="width: 14px;"></i> Blog Ad Views</th>
+                            <th style="padding: 12px 10px;"><i data-lucide="clapperboard" style="width: 14px;"></i> Flicks Drama Ad Views</th>
                             <th style="padding: 12px 10px;"><i data-lucide="heart" style="width: 14px;"></i> Likes</th>
                             <th style="padding: 12px 10px;"><i data-lucide="message-circle" style="width: 14px;"></i> Comments</th>
                             <th style="padding: 12px 10px;"><i data-lucide="indian-rupee" style="width: 14px;"></i> Est. Revenue</th>
                         </tr>
                     </thead>
                     <tbody id="content-performance-list">
-                        <tr><td colspan="7" style="padding: 15px; text-align: center; color: #aaa;">Loading content data...</td></tr>
+                        <tr><td colspan="9" style="padding: 15px; text-align: center; color: #aaa;">Loading content data...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -576,6 +586,7 @@ window.showToast = function(message, type = 'info') {
                         allUserContent.push({ id: blogDoc.id, ...blogData });
                         totalLikes += Array.isArray(blogData.likes) ? blogData.likes.length : (Number(blogData.likes) || 0);
                         totalViews += Number(blogData.views) || 0;
+                        totalBlogAdImpressions += Number(blogData.blogAdImpressions) || 0;
                         if (blogData.isFlicker) {
                             totalFlicksViews += Number(blogData.views) || 0;
                         } else if (blogData.video && !blogData.youtubeUrl) { 
@@ -632,6 +643,7 @@ window.showToast = function(message, type = 'info') {
                     };
                 }));
                 allUserContent.push(...dramaContent);
+                const eligibleTotalViews = totalLongVideoViews + totalFlicksDramaViews;
 
                 // Get External Active Promotions
                 extPromoSnap.forEach(docSnap => {
@@ -649,10 +661,10 @@ window.showToast = function(message, type = 'info') {
                 let tier = 0, sharePercent = 0;
                 const totalPosts = allUserContent.filter(content => !content.isFlicksDrama).length;
                 const tierFollowers = monetizationSettings.tierFollowers || [200, 1000, 50000, 100000, 1000000]; // Default values
-                if (followersCount >= tierFollowers[4] && totalViews >= 10000000) { tier = 5; sharePercent = 0.70; }
-                else if (followersCount >= tierFollowers[3] && totalViews >= 5000000) { tier = 4; sharePercent = 0.65; }
-                else if (followersCount >= tierFollowers[2] && totalViews >= 1000000) { tier = 3; sharePercent = 0.60; }
-                else if (followersCount >= tierFollowers[1] && totalViews >= 100000) { tier = 2; sharePercent = 0.55; }
+                if (followersCount >= tierFollowers[4] && eligibleTotalViews >= 10000000) { tier = 5; sharePercent = 0.70; }
+                else if (followersCount >= tierFollowers[3] && eligibleTotalViews >= 5000000) { tier = 4; sharePercent = 0.65; }
+                else if (followersCount >= tierFollowers[2] && eligibleTotalViews >= 1000000) { tier = 3; sharePercent = 0.60; }
+                else if (followersCount >= tierFollowers[1] && eligibleTotalViews >= 100000) { tier = 2; sharePercent = 0.55; }
                 else if (followersCount >= tierFollowers[0] &&
                     (totalLongVideoViews >= MONETIZATION_LONG_VIDEO_VIEWS || totalFlicksDramaViews >= MONETIZATION_FLICKS_DRAMA_VIEWS)) {
                     tier = 1;
@@ -660,7 +672,7 @@ window.showToast = function(message, type = 'info') {
                 }
 
                 window.cachedLifetimeData = {
-                    totalViews, totalLongVideoViews, totalFlicksViews, totalFlicksDramaViews, totalFlicksDramaAdViews, totalFlicksDramaAdRevenue, totalVideoAdImpressions, totalBlogAdImpressions, followersCount, tier, sharePercent, isMonetized, paidLongVideoViews, paidAdImpressions: userData.paidAdImpressions, paidBlogAdImpressions: userData.paidBlogAdImpressions, paidFlicksDramaAdViews: userData.paidFlicksDramaAdViews, paidFlicksDramaAdRevenue: userData.paidFlicksDramaAdRevenue, walletBalance: userData.walletBalance || 0
+                    totalViews, eligibleTotalViews, totalLongVideoViews, totalFlicksViews, totalFlicksDramaViews, totalFlicksDramaAdViews, totalFlicksDramaAdRevenue, totalVideoAdImpressions, totalBlogAdImpressions, followersCount, tier, sharePercent, isMonetized, paidLongVideoViews, paidAdImpressions: userData.paidAdImpressions, paidBlogAdImpressions: userData.paidBlogAdImpressions, paidFlicksDramaAdViews: userData.paidFlicksDramaAdViews, paidFlicksDramaAdRevenue: userData.paidFlicksDramaAdRevenue, walletBalance: userData.walletBalance || 0
                 };
 
                 document.getElementById('current-tier').innerText = tier > 0 ? `Tier ${tier} (${Math.round(sharePercent * 100)}%)` : 'No Tier';
@@ -691,7 +703,7 @@ window.showToast = function(message, type = 'info') {
                     const followersNeeded = Math.max(0, targetFollowers - followersCount);
                     const longViewsNeeded = Math.max(0, MONETIZATION_LONG_VIDEO_VIEWS - totalLongVideoViews);
                     const dramaViewsNeeded = Math.max(0, MONETIZATION_FLICKS_DRAMA_VIEWS - totalFlicksDramaViews);
-                    const viewsNeeded = Math.max(0, targetViews - totalViews);
+                    const viewsNeeded = Math.max(0, targetViews - eligibleTotalViews);
                     
                     let neededTextParts = [];
                     if (followersNeeded > 0) neededTextParts.push(`<strong>${followersNeeded.toLocaleString()}</strong> more followers`);
@@ -714,8 +726,8 @@ window.showToast = function(message, type = 'info') {
                             (totalLongVideoViews / MONETIZATION_LONG_VIDEO_VIEWS) * 100,
                             (totalFlicksDramaViews / MONETIZATION_FLICKS_DRAMA_VIEWS) * 100
                         ))
-                        : Math.min(100, (totalViews / targetViews) * 100);
-                    const viewsLabel = isFirstTier ? 'Views (Long Video or Flicks Drama)' : 'Total Views';
+                        : Math.min(100, (eligibleTotalViews / targetViews) * 100);
+                    const viewsLabel = isFirstTier ? 'Views (Long Video or Flicks Drama)' : 'Eligible Views (Long Video + Flicks Drama)';
 
                     if (window.tierChart) window.tierChart.destroy();
                     const ctx = document.getElementById('tierGrowthChart').getContext('2d');
@@ -757,7 +769,7 @@ window.showToast = function(message, type = 'info') {
                                                 ? followersCount.toLocaleString()
                                                 : (isFirstTier
                                                     ? `${totalLongVideoViews.toLocaleString()} / ${MONETIZATION_LONG_VIDEO_VIEWS.toLocaleString()} long-video OR ${totalFlicksDramaViews.toLocaleString()} / ${MONETIZATION_FLICKS_DRAMA_VIEWS.toLocaleString()} Flicks Drama`
-                                                    : totalViews.toLocaleString());
+                                                    : eligibleTotalViews.toLocaleString());
                                             let targetVal = context.dataIndex === 0
                                                 ? targetFollowers.toLocaleString()
                                                 : (isFirstTier
@@ -859,7 +871,7 @@ window.showToast = function(message, type = 'info') {
             const dataToRender = window.filteredByDateContent || window.cachedContentData;
             
             if (!dataToRender || dataToRender.length === 0) {
-                perfList.innerHTML = '<tr><td colspan="7" style="padding: 15px; text-align: center; color: #aaa;">No published content found for this period.</td></tr>';
+                perfList.innerHTML = '<tr><td colspan="9" style="padding: 15px; text-align: center; color: #aaa;">No published content found for this period.</td></tr>';
                 return;
             }
 
@@ -877,7 +889,7 @@ window.showToast = function(message, type = 'info') {
             }
 
             if (filteredContent.length === 0) {
-                perfList.innerHTML = '<tr><td colspan="7" style="padding: 15px; text-align: center; color: #aaa;">No content found for this filter.</td></tr>';
+                perfList.innerHTML = '<tr><td colspan="9" style="padding: 15px; text-align: center; color: #aaa;">No content found for this filter.</td></tr>';
                 return;
             }
 
@@ -896,17 +908,17 @@ window.showToast = function(message, type = 'info') {
                 let likes = content.isFlicksDrama ? content.likes : (Array.isArray(content.likes) ? content.likes.length : (typeof content.likes === 'number' && !isNaN(content.likes) ? content.likes : 0));
                 let comments = content.isFlicksDrama ? content.comments : (content.comments ? content.comments.length : 0);
                 let dateStr = content.date ? new Date(content.date).toLocaleDateString() : 'N/A';
-                let adViews = content.isFlicksDrama
-                    ? (Number(content.flicksDramaAdViews) || 0)
-                    : (content.adImpressions || 0);
+                const videoAdViews = isDirectVideo ? Number(content.adImpressions) || 0 : 0;
+                const blogAdViews = (Number(content.blogAdImpressions) || 0) +
+                    (isTextBlog ? Number(content.adImpressions) || 0 : 0);
+                const dramaAdViews = content.isFlicksDrama ? Number(content.flicksDramaAdViews) || 0 : 0;
                 
                 let itemRevenue = 0;
                 if (isMonetized && isDirectVideo) {
-                    const impressions = content.adImpressions || 0;
-                    itemRevenue = (impressions / 1000) * preRollRate * sharePercent;
-                } else if (isMonetized && isTextBlog) {
-                    const impressions = content.adImpressions || 0;
-                    itemRevenue = (impressions / 1000) * blogAdRate * sharePercent;
+                    itemRevenue += (videoAdViews / 1000) * preRollRate * sharePercent;
+                }
+                if (isMonetized && !content.isFlicksDrama) {
+                    itemRevenue += (blogAdViews / 1000) * blogAdRate * sharePercent;
                 } else if (isMonetized && content.isFlicksDrama) {
                     itemRevenue = (Number(content.flicksDramaAdRevenue) || 0) * sharePercent;
                 }
@@ -934,7 +946,9 @@ window.showToast = function(message, type = 'info') {
                     </td>
                     <td style="padding: 10px; color: #ccc; font-size: 0.9rem; white-space: nowrap;">${dateStr}</td>
                     <td style="padding: 10px; color: #10b981; font-weight: bold;">${views.toLocaleString()}</td>
-                    <td style="padding: 10px; color: #f59e0b; font-weight: bold;">${adViews.toLocaleString()}</td>
+                    <td style="padding: 10px; color: #f59e0b; font-weight: bold;">${videoAdViews.toLocaleString()}</td>
+                    <td style="padding: 10px; color: #f59e0b; font-weight: bold;">${blogAdViews.toLocaleString()}</td>
+                    <td style="padding: 10px; color: #f59e0b; font-weight: bold;">${dramaAdViews.toLocaleString()}</td>
                     <td style="padding: 10px; color: #ff0050;">${likes.toLocaleString()}</td>
                     <td style="padding: 10px; color: #87ceeb;">${comments.toLocaleString()}</td>
                     <td style="padding: 10px; color: #3b82f6; font-weight: bold;">₹${itemRevenue.toFixed(2)}</td>
@@ -1032,6 +1046,7 @@ window.showToast = function(message, type = 'info') {
             });
 
             window.filteredByDateContent.forEach(blog => {
+                periodBlogAdViews += Number(blog.blogAdImpressions) || 0;
                 if (blog.isFlicksDrama) {
                     periodFlicksDramaViews += Number(blog.views) || 0;
                     periodFlicksDramaAdViews += Number(blog.flicksDramaAdViews) || 0;
@@ -1055,7 +1070,8 @@ window.showToast = function(message, type = 'info') {
 
             // Update Stats Cards
             document.getElementById('total-views').innerText = periodTotalViews.toLocaleString();
-            document.getElementById('total-ad-views').innerText = (periodVideoAdViews + periodBlogAdViews).toLocaleString();
+            document.getElementById('total-video-ad-views').innerText = periodVideoAdViews.toLocaleString();
+            document.getElementById('total-blog-ad-views').innerText = periodBlogAdViews.toLocaleString();
             document.getElementById('long-video-views').innerText = periodLongViews.toLocaleString();
             document.getElementById('flicks-views').innerText = periodFlicksViews.toLocaleString();
             document.getElementById('flicks-drama-views').innerText = periodFlicksDramaViews.toLocaleString();
@@ -1147,7 +1163,7 @@ window.showToast = function(message, type = 'info') {
             if (isMonetized) {
                 container.innerHTML = `
                     <p style="color: #10b981; font-weight: bold;"><i data-lucide="check-circle" class="lucide-fill"></i> Congratulations! Your account is monetized.</p>
-                    <p>You are now earning from views on your uploaded videos.</p>
+                    <p>You are now earning from Ad views on your uploaded videos.</p>
                 `;
             } else {
                 if (!stats) { // Guard clause to prevent crash if stats are not ready

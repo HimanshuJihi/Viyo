@@ -455,6 +455,12 @@
 
     <!-- SPA Router View: Blog -->
     <div id="view-blog" class="page-view">
+        <div class="blog-view-toolbar">
+            <button type="button" class="blog-back-button" onclick="window.returnToHomeFeed(event)" aria-label="Back to home feed">
+                <i data-lucide="arrow-left" aria-hidden="true"></i>
+                <span>Back to feed</span>
+            </button>
+        </div>
         <div class="watch-container">
             <div class="watch-main-content" id="blog-main-content">
                 <div style="text-align: center; color: #aaa; padding: 50px;"><i data-lucide="loader" class="fa-spin" style="width: 32px; height: 32px; color: #6366f1;"></i><p>Loading post...</p></div>
@@ -954,8 +960,8 @@
     </div>
 
     <!-- Login Modal -->
-    <div id="login-modal" class="lightbox-modal" onclick="if(event.target === this) this.style.display='none'">
-        <div style="background: #1e1e1e; padding: 20px; border-radius: 8px; max-width: 400px; width: 90%; color: white; position: relative; margin: auto;">
+    <div id="login-modal" class="lightbox-modal login-modal" onclick="if(event.target === this) this.style.display='none'">
+        <div class="login-modal-card" style="background: #1e1e1e; padding: 20px; border-radius: 8px; max-width: 400px; width: 90%; color: white; position: relative; margin: auto;">
             <span class="close-lightbox" onclick="document.getElementById('login-modal').style.display='none'" style="top: 10px; right: 15px; font-size: 24px; position: absolute; cursor: pointer;">&times;</span>
             <h2 style="text-align: center; margin-bottom: 20px; color: gold;">Login / Sign Up</h2>
             
@@ -1013,22 +1019,23 @@
     </div>
 
     <!-- Report Modal -->
-    <div id="report-modal" class="lightbox-modal" onclick="if(event.target === this) document.getElementById('report-modal').style.display='none'">
-        <div style="background: #1e1e1e; padding: 20px; border-radius: 8px; max-width: 400px; width: 90%; color: white; position: relative; margin: auto; border: 1px solid #444;">
+    <div id="report-modal" class="lightbox-modal report-modal" onclick="if(event.target === this) document.getElementById('report-modal').style.display='none'">
+        <div class="report-modal-card" role="dialog" aria-modal="true" aria-labelledby="report-modal-title">
             <span class="close-lightbox" onclick="document.getElementById('report-modal').style.display='none'" style="top: 10px; right: 15px; font-size: 24px; position: absolute; cursor: pointer;">&times;</span>
-            <h2 style="margin-top: 0; color: #ef4444; font-size: 1.5rem; text-align: left;"><i data-lucide="flag"></i> Report Content</h2>
+            <h2 id="report-modal-title" style="color: #ef4444; font-size: 1.5rem;"><i data-lucide="flag"></i> Report Content</h2>
+            <p class="report-modal-description">Choose the reason that best describes the issue. Reports are reviewed by our team.</p>
             <form id="report-form" onsubmit="window.submitReport(event)">
                 <input type="hidden" id="report-blog-id">
-                <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; text-align: left;">
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Sexual content"> Sexual content</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Violent or repulsive content"> Violent or repulsive content</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Hateful or abusive content"> Hateful or abusive content</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Harassment or bullying"> Harassment or bullying</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="Spam or misleading"> Spam or misleading</label>
-                    <label style="cursor: pointer; display: flex; gap: 8px; align-items: center;"><input type="radio" name="report-reason" value="custom" id="report-reason-custom"> Other (Please specify):</label>
-                    <input type="text" id="report-custom-text" placeholder="Write your reason..." style="width: 100%; padding: 10px; border-radius: 4px; border: 1px solid #444; background: #333; color: white; margin-top: 5px; display: none;">
+                <div class="report-options">
+                    <label class="report-option"><input type="radio" name="report-reason" value="Sexual content"> Sexual content</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Violent or repulsive content"> Violent or repulsive content</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Hateful or abusive content"> Hateful or abusive content</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Harassment or bullying"> Harassment or bullying</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="Spam or misleading"> Spam or misleading</label>
+                    <label class="report-option"><input type="radio" name="report-reason" value="custom" id="report-reason-custom"> Other (Please specify):</label>
+                    <input type="text" id="report-custom-text" placeholder="Write your reason..." style="border-radius: 8px; border: 1px solid #444; background: #333; color: white; display: none;">
                 </div>
-                <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <div class="report-actions">
                     <button type="button" class="btn" style="background-color: #6c757d;" onclick="document.getElementById('report-modal').style.display='none'">Cancel</button>
                     <button type="submit" class="btn" style="background-color: #ef4444;" id="report-submit-btn">Report</button>
                 </div>
@@ -1101,7 +1108,7 @@
         </div>
     </div>
     <script type="module">
-        import { getFirestore, collection, getDocs, doc, updateDoc, deleteDoc, getDoc, query, orderBy, arrayUnion, arrayRemove, addDoc, where, onSnapshot, limit, startAfter, setDoc, writeBatch, serverTimestamp, increment, deleteField } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, getDocs, doc, updateDoc, deleteDoc, getDoc, query, orderBy, arrayUnion, arrayRemove, addDoc, where, onSnapshot, limit, startAfter, setDoc, writeBatch, serverTimestamp, increment, deleteField, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, deleteUser, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
         import { db, auth, storage } from "./firebase-config.js";
@@ -1109,6 +1116,30 @@
         const getConversationId = (uid1, uid2) => uid1 < uid2 ? `${uid1}_${uid2}` : `${uid2}_${uid1}`;
         const provider = new GoogleAuthProvider();
         let currentUserFollowing = [];
+
+        async function recordAdImpression(promotionId, creatorBlogId = null, impressionKind = "video") {
+            const promotionRef = doc(db, "promotions", promotionId);
+            const creatorBlogRef = creatorBlogId ? doc(db, "blogs", creatorBlogId) : null;
+            const creatorImpressionField = impressionKind === "blog" ? "blogAdImpressions" : "adImpressions";
+            return runTransaction(db, async transaction => {
+                const promotionSnapshot = await transaction.get(promotionRef);
+                if (!promotionSnapshot.exists()) return false;
+                const promotion = promotionSnapshot.data();
+                const served = Number(promotion.impressions_served) || 0;
+                const goal = Number(promotion.impressions_goal) || 0;
+                if (promotion.status !== "approved" || (goal > 0 && served >= goal)) return false;
+                if (creatorBlogRef) {
+                    const blogSnapshot = await transaction.get(creatorBlogRef);
+                    if (!blogSnapshot.exists()) return false;
+                    transaction.update(creatorBlogRef, { [creatorImpressionField]: increment(1) });
+                }
+                transaction.update(promotionRef, {
+                    impressions_served: served + 1,
+                    ...(goal > 0 && served + 1 >= goal ? { status: "expired" } : {})
+                });
+                return true;
+            });
+        }
         
         // --- Watch SPA Logic (Miniplayer Integration) ---
         window.closeMiniplayer = function(e) {
@@ -1324,7 +1355,6 @@
 
         window.initWatchView = async function(id) {
             window.currentWatchBlogId = id;
-            window.userAdImpressionTracked = false; // Reset impression tracker for new video
             const mainContent = document.getElementById('watch-main-content');
             const suggestionsContainer = document.getElementById('watch-suggestions');
             
@@ -1550,6 +1580,7 @@
                 // Setup Player Controls
                 const videoElement = document.getElementById('custom-video');
                 if (videoElement) {
+                    let activePreRollListeners = [];
                     const playNextVideo = () => {
                         const firstSuggestion = document.querySelector('.watch-suggestion-card');
                         if (firstSuggestion) firstSuggestion.click();
@@ -1573,6 +1604,8 @@
                     };
 
                     const playMainVideo = () => {
+                        activePreRollListeners.forEach(([eventName, listener]) => videoElement.removeEventListener(eventName, listener));
+                        activePreRollListeners = [];
                         const adOverlay = document.getElementById('watch-ad-overlay');
                         const controlsContainer = document.querySelector('.controls');
                         if (adOverlay) adOverlay.style.display = 'none';
@@ -1601,22 +1634,29 @@
                         if (adOverlay) adOverlay.style.display = 'block';
                         const controlsContainer = document.querySelector('.controls');
                         if (controlsContainer) controlsContainer.style.display = 'none';
-                        
-                        if (!window.userAdImpressionTracked) {
-                            if (preRollAdToPlay.impressions_served !== undefined) {
-                                if (preRollAdToPlay.impressions_served + 1 >= preRollAdToPlay.impressions_goal) {
-                                    updateDoc(doc(db, "promotions", preRollAdToPlay.id), { impressions_served: increment(1), status: 'expired' }).catch(e => console.error(e));
-                                } else {
-                                    updateDoc(doc(db, "promotions", preRollAdToPlay.id), { impressions_served: increment(1) }).catch(e => console.error(e));
-                                }
-                                preRollAdToPlay.impressions_served += 1;
+                        let adImpressionCounted = false;
+                        let adImpressionPending = false;
+                        let lastImpressionAttemptTime = -1;
+                        const trackVerifiedAdImpression = async () => {
+                            if (adImpressionCounted || adImpressionPending || videoElement.paused || videoElement.currentTime < 5) return;
+                            if (videoElement.currentTime - lastImpressionAttemptTime < 1) return;
+                            lastImpressionAttemptTime = videoElement.currentTime;
+                            adImpressionPending = true;
+                            try {
+                                const counted = await recordAdImpression(
+                                    preRollAdToPlay.id,
+                                    isAuthorMonetized ? blog.id : null
+                                );
+                                if (counted) preRollAdToPlay.impressions_served = (Number(preRollAdToPlay.impressions_served) || 0) + 1;
+                                adImpressionCounted = true;
+                            } catch (error) {
+                                console.error("Failed to record verified pre-roll impression:", error);
+                            } finally {
+                                adImpressionPending = false;
                             }
-                            
-                            if (isAuthorMonetized) {
-                                updateDoc(docRef, { adImpressions: increment(1) }).catch(e => console.error(e));
-                            }
-                            window.userAdImpressionTracked = true;
-                        }
+                        };
+                        videoElement.addEventListener('timeupdate', trackVerifiedAdImpression);
+                        activePreRollListeners.push(['timeupdate', trackVerifiedAdImpression]);
 
                         const adActionBtn = document.getElementById('watch-ad-action-btn');
                         const adSkipBtn = document.getElementById('watch-ad-skip-btn');
@@ -1629,17 +1669,21 @@
                                 videoElement.pause();
                             };
                         }
-                        let skipTimer = 5;
-                        const skipInterval = setInterval(() => {
-                            skipTimer--;
-                            if (skipTimer <= 0) {
-                                clearInterval(skipInterval);
+                        if (adCountdown) adCountdown.innerText = 'Skip in 5';
+                        if (adSkipBtn) adSkipBtn.style.display = 'none';
+                        const updateSkipAvailability = () => {
+                            if (videoElement.currentTime >= 5) {
                                 if (adCountdown) adCountdown.style.display = 'none';
                                 if (adSkipBtn) adSkipBtn.style.display = 'block';
-                            } else if (adCountdown) adCountdown.innerText = `Skip in ${skipTimer}`;
-                        }, 1000);
-                        if (adSkipBtn) adSkipBtn.onclick = (e) => { e.stopPropagation(); clearInterval(skipInterval); playMainVideo(); };
-                        videoElement.onended = () => { clearInterval(skipInterval); playMainVideo(); };
+                            } else if (adCountdown) {
+                                adCountdown.style.display = 'block';
+                                adCountdown.innerText = `Skip in ${Math.ceil(5 - videoElement.currentTime)}`;
+                            }
+                        };
+                        videoElement.addEventListener('timeupdate', updateSkipAvailability);
+                        activePreRollListeners.push(['timeupdate', updateSkipAvailability]);
+                        if (adSkipBtn) adSkipBtn.onclick = (e) => { e.stopPropagation(); playMainVideo(); };
+                        videoElement.onended = playMainVideo;
                         handleAutoPlayUI(videoElement.play());
                     } else {
                         playMainVideo();
@@ -2306,8 +2350,13 @@
         };
 
         // --- SPA ROUTER ENGINE ---
-        window.navigateTo = function(page, event, uid = null) {
+        window.navigateTo = function(page, event, uid = null, replaceHistory = false) {
             if (event) event.preventDefault();
+
+            if (page === 'blog' && !document.getElementById('view-blog').classList.contains('active')) {
+                const homeView = document.getElementById('view-home');
+                window.homeFeedReturnScrollY = homeView.classList.contains('active') ? window.scrollY : null;
+            }
             
             if ((page === 'profile' || page === 'messages') && !auth.currentUser && !uid) {
                 setEmailAuthMode('signup');
@@ -2375,7 +2424,12 @@
                 document.getElementById('view-home').style.display = 'block';
                 document.getElementById('view-home').classList.add('active');
                 document.querySelector('.bottom-nav .nav-item:nth-child(1)').classList.add('active');
-                window.history.pushState({page: 'home'}, '', window.location.pathname);
+                const homeState = {page: 'home'};
+                if (replaceHistory) {
+                    window.history.replaceState(homeState, '', window.location.pathname);
+                } else {
+                    window.history.pushState(homeState, '', window.location.pathname);
+                }
                 if (fetchedBlogs.length === 0) resetAndLoadBlogs();
             } else if (page === 'profile') {
                 document.getElementById('view-profile').style.display = 'block';
@@ -2450,6 +2504,15 @@
                 if (window.currentBlogViewId !== uid) window.initBlogView(uid);
             }
             window.scrollTo(0, 0);
+        };
+
+        window.returnToHomeFeed = function(event) {
+            if (event) event.preventDefault();
+            const scrollY = window.homeFeedReturnScrollY;
+            window.navigateTo('home', null, null, true);
+            if (Number.isFinite(scrollY)) {
+                requestAnimationFrame(() => window.scrollTo(0, scrollY));
+            }
         };
 
         async function routeInitialSpaView() {
@@ -2735,6 +2798,7 @@
 
         window.loadProfileData = async function(uid, viewerUser) {
             window.currentProfileUid = uid;
+            window.currentProfileData = {};
             if (window.profileRealtimeUnsubscribe) window.profileRealtimeUnsubscribe();
             window.profileRealtimeUnsubscribe = onSnapshot(doc(db, "users", uid), (snapshot) => {
                 if (!snapshot.exists() || window.currentProfileUid !== uid) return;
@@ -2758,7 +2822,7 @@
                 if (docSnap.exists()) {
                     data = docSnap.data();
                     window.currentProfileData = data; 
-                    document.getElementById('name').value = data.name || "";
+                    document.getElementById('name').value = data.name || (viewerUser?.uid === uid ? viewerUser?.displayName || viewerUser?.email?.split('@')[0] : "") || "";
                     document.getElementById('username').value = data.username || "";
                     document.getElementById('bio').value = data.bio || "";
                     
@@ -2781,6 +2845,10 @@
 
                     isVerifiedDisplay = data.isVerified || displayFollowers >= 200;
                     document.getElementById('verified-indicator').style.display = isVerifiedDisplay ? 'block' : 'none';
+                } else {
+                    document.getElementById('name').value = viewerUser?.displayName || viewerUser?.email?.split('@')[0] || "";
+                    document.getElementById('username').value = "";
+                    document.getElementById('bio').value = "";
                 }
                 try {
                     const blogsQuery = query(collection(db, "blogs"), where("authorUid", "==", uid), where("status", "!=", "draft"));
@@ -4258,8 +4326,9 @@
                 const username = document.getElementById('username').value.trim();
                 const bio = document.getElementById('bio').value;
                 const photoURL = profileBase64Image || window.currentUserData?.photoURL || auth.currentUser.photoURL;
-                const actualFollowers = window.currentProfileData.followers ? window.currentProfileData.followers.length : 0;
-                const displayFollowers = window.currentProfileData.followerCountOverride !== undefined ? Number(window.currentProfileData.followerCountOverride) : actualFollowers;
+                const currentProfileData = window.currentProfileData || {};
+                const actualFollowers = currentProfileData.followers ? currentProfileData.followers.length : 0;
+                const displayFollowers = currentProfileData.followerCountOverride !== undefined ? Number(currentProfileData.followerCountOverride) : actualFollowers;
                 let isVerified = displayFollowers >= 200;
                 
                 const saveBtn = document.getElementById('save-btn');
@@ -4269,13 +4338,13 @@
 
                 try {
                     await updateProfile(auth.currentUser, { displayName: name });
-                    if (username !== window.currentProfileData.username) {
+                    if (username !== currentProfileData.username) {
                         if (!username) { await window.viyouAlert("Unique ID (Username) is required!"); return; }
                         if (username.length > 30) { await window.viyouAlert("Username can be max 30 characters."); return; }
                         
                         const now = Date.now();
                         const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
-                        let changeHistory = window.currentProfileData.usernameChangeHistory || [];
+                        let changeHistory = currentProfileData.usernameChangeHistory || [];
                         changeHistory = changeHistory.filter(time => now - time < fourteenDaysMs);
                         
                         if (changeHistory.length >= 2) {
@@ -4290,10 +4359,10 @@
                         if (isTaken) { await window.viyouAlert("Username '" + username + "' is already taken."); return; }
                         
                         changeHistory.push(now);
-                        window.currentProfileData.usernameChangeHistory = changeHistory;
+                        currentProfileData.usernameChangeHistory = changeHistory;
                     } else if (!username) { await window.viyouAlert("Unique ID (Username) is required!"); return; }
 
-                    await setDoc(doc(db, "users", auth.currentUser.uid), { name: name, username: username, usernameLower: username.toLowerCase(), bio: bio, photoURL: photoURL, email: auth.currentUser.email, isVerified: isVerified, usernameChangeHistory: window.currentProfileData.usernameChangeHistory || [] }, { merge: true });
+                    await setDoc(doc(db, "users", auth.currentUser.uid), { name: name, username: username, usernameLower: username.toLowerCase(), bio: bio, photoURL: photoURL, email: auth.currentUser.email, isVerified: isVerified, usernameChangeHistory: currentProfileData.usernameChangeHistory || [] }, { merge: true });
                     window.currentUserData = { ...window.currentUserData, name, username, photoURL, bio, isVerified };
                     syncCachedProfilePhoto(auth.currentUser.uid, photoURL);
                     if (typeof window.renderBlogs === 'function') window.renderBlogs(auth.currentUser);
@@ -4336,8 +4405,13 @@
                     await Promise.all(updatePromises);
 
                     await window.viyouAlert("Profile Saved Successfully!");
-                    window.closeSettingsPage();
-                    window.loadProfileData(auth.currentUser.uid, auth.currentUser);
+                    if (window.isProfileSetupRequired) {
+                        window.isProfileSetupRequired = false;
+                        window.navigateTo('home', null, null, true);
+                    } else {
+                        window.closeSettingsPage();
+                        window.loadProfileData(auth.currentUser.uid, auth.currentUser);
+                    }
                 } catch (error) {
                     console.error("Error saving profile:", error);
                     await window.viyouAlert("Error saving profile: " + error.message);
@@ -6303,6 +6377,8 @@
                     if (userDocSnap.exists()) userData = userDocSnap.data();
                 } catch(e) {
                     console.error("Error loading user profile:", e);
+                    await window.viyouAlert("Could not load your profile. Please check your connection and try again.");
+                    return;
                 }
 
                 if (userData.isBanned) {
@@ -6355,15 +6431,19 @@
                     profileIconDiv.innerHTML = `<img src="${userData.photoURL}" style="width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 1px solid #555;">`;
                 }
 
-                if (await routeInitialSpaView()) return;
-
                 if (!userData.username) {
+                    window.isProfileSetupRequired = true;
                     window.navigateTo('profile', null, user.uid);
+                    window.openSettingsPage();
                     return;
                 }
 
+                window.isProfileSetupRequired = false;
+                if (await routeInitialSpaView()) return;
+
                 resetAndLoadBlogs();
             } else {
+                window.isProfileSetupRequired = false;
                 window.currentUserData = null;
                 [
                     'messagesUnsubscribe',
@@ -6404,6 +6484,45 @@
         let fetchedBlogs = [];
         let isFetchingBlogs = false;
         let homeFeedAuxiliaryRefreshScheduled = false;
+        let homeDramaSuggestions = [];
+        let homeDramaSuggestionsLoadPromise = null;
+        let homeDramaSuggestionSelections = [];
+        let homeDramaUsedPlaylistIds = new Set();
+        let homeDramaPreviewObservers = [];
+        let homeDramaHoveredCard = null;
+        let activeHomeDramaPreviewCard = null;
+        const homeDemoDramaPlaylists = [
+            {
+                id: 'demo-flicks-drama-hidden-letter',
+                name: 'The Hidden Letter (Demo)',
+                episodeTitle: 'The Missing Letter',
+                videoFile: 'videoplayback.mp4'
+            },
+            {
+                id: 'demo-flicks-drama-midnight-promise',
+                name: 'Midnight Promise (Demo)',
+                episodeTitle: 'The Last Train',
+                videoFile: 'videoplayback.mp4'
+            }
+        ].map((playlist, index) => ({
+            ...playlist,
+            coverImage: 'logo.png',
+            popularity: 0,
+            createdAtMs: Date.now() - index,
+            firstEpisode: {
+                id: 'demo-episode-1',
+                episodeNumber: 1,
+                title: playlist.episodeTitle,
+                video: new URL(playlist.videoFile, document.baseURI).href
+            }
+        }));
+
+        function clearHomeDramaPreviews() {
+            if (activeHomeDramaPreviewCard) setHomeDramaPreview(activeHomeDramaPreviewCard, false);
+            homeDramaPreviewObservers.forEach(previewObserver => previewObserver.disconnect());
+            homeDramaPreviewObservers = [];
+            homeDramaHoveredCard = null;
+        }
 
         function syncCachedProfilePhoto(userId, photoURL) {
             const cachedBlogs = new Set([
@@ -6464,9 +6583,12 @@
 
         async function resetAndLoadBlogs() {
             const grid = document.getElementById('user-blogs-grid');
+            clearHomeDramaPreviews();
             if (grid) grid.innerHTML = '';
             fetchedBlogs = [];
             lastVisibleBlog = null;
+            homeDramaSuggestionSelections = [];
+            homeDramaUsedPlaylistIds.clear();
             updateFeedToggleUI();
 
             refreshHomeFeedAfterAuxiliaryLoads();
@@ -6478,7 +6600,270 @@
             setTimeout(() => {
                 loadTrending();
                 loadFlicks();
+                loadHomeDramaSuggestions();
             }, 1500); // Delay by 1.5 seconds
+        }
+
+        function getDramaSuggestionTimestamp(value) {
+            if (value && typeof value.toMillis === 'function') return value.toMillis();
+            if (value && typeof value.toDate === 'function') return value.toDate().getTime();
+            const timestamp = new Date(value || 0).getTime();
+            return Number.isFinite(timestamp) ? timestamp : 0;
+        }
+
+        function refreshHomeDramaSuggestionFeed() {
+            if (!document.getElementById('view-home').classList.contains('active')) return;
+            const grid = document.getElementById('user-blogs-grid');
+            if (!grid) return;
+            if (fetchedBlogs.length) {
+                const scrollPosition = window.scrollY;
+                window.renderBlogs(auth.currentUser);
+                window.scrollTo(0, scrollPosition);
+                return;
+            }
+
+            document.getElementById('user-blogs-section').style.display = 'block';
+            clearHomeDramaPreviews();
+            grid.innerHTML = '<p style="grid-column: 1 / -1; text-align: center; color: #aaa; padding: 20px;">No posts to show in this feed yet.</p>';
+            grid.appendChild(createHomeDramaSuggestionRow(0));
+            if (window.lucide) window.lucide.createIcons();
+        }
+
+        async function loadHomeDramaSuggestions() {
+            if (homeDramaSuggestionsLoadPromise) return homeDramaSuggestionsLoadPromise;
+            homeDramaSuggestionsLoadPromise = (async () => {
+                const playlistMap = new Map();
+                const queries = [
+                    query(collection(db, 'playlists'),
+                        where('type', '==', 'flicks-drama'),
+                        where('visibility', '==', 'public'),
+                        where('status', '==', 'published'),
+                        limit(40)),
+                    query(collection(db, 'playlists'),
+                        where('category', '==', 'Flicks Drama'),
+                        where('visibility', '==', 'public'),
+                        where('status', '==', 'published'),
+                        limit(40))
+                ];
+                const snapshots = await Promise.all(queries.map(getDocs));
+                snapshots.forEach(snapshot => snapshot.forEach(playlistDoc => {
+                    if (currentUserBlocked.includes(playlistDoc.data().authorUid)) return;
+                    playlistMap.set(playlistDoc.id, { id: playlistDoc.id, ...playlistDoc.data() });
+                }));
+
+                const playlists = await Promise.all([...playlistMap.values()].map(async playlist => {
+                    const episodesSnapshot = await getDocs(collection(db, 'playlists', playlist.id, 'episodes'));
+                    const episodes = episodesSnapshot.docs
+                        .map(episodeDoc => ({ id: episodeDoc.id, ...episodeDoc.data() }))
+                        .sort((a, b) => (Number(a.episodeNumber) || 0) - (Number(b.episodeNumber) || 0));
+                    const episodeViews = episodes.reduce((total, episode) => total + (Number(episode.views) || 0), 0);
+                    return {
+                        ...playlist,
+                        firstEpisode: episodes.find(episode => episode.video) || null,
+                        popularity: episodeViews || Number(playlist.views || playlist.totalViews) || 0,
+                        createdAtMs: getDramaSuggestionTimestamp(playlist.createdAt)
+                    };
+                }));
+                homeDramaSuggestions = [
+                    ...homeDemoDramaPlaylists,
+                    ...playlists.filter(playlist =>
+                        playlist.firstEpisode &&
+                        !homeDemoDramaPlaylists.some(demo => demo.id === playlist.id))
+                ];
+                homeDramaSuggestionSelections = [];
+                homeDramaUsedPlaylistIds.clear();
+                refreshHomeDramaSuggestionFeed();
+            })().catch(error => {
+                homeDramaSuggestionsLoadPromise = null;
+                console.error('Error loading home Flicks Drama suggestions:', error);
+                homeDramaSuggestions = [...homeDemoDramaPlaylists];
+                homeDramaSuggestionSelections = [];
+                homeDramaUsedPlaylistIds.clear();
+                refreshHomeDramaSuggestionFeed();
+            });
+            return homeDramaSuggestionsLoadPromise;
+        }
+
+        function getHomeDramaSuggestionSelection(slotIndex) {
+            if (homeDramaSuggestionSelections[slotIndex]) return homeDramaSuggestionSelections[slotIndex];
+            const isPopularSlot = slotIndex % 2 === 0;
+            const sortedPlaylists = [...homeDramaSuggestions].sort((a, b) => isPopularSlot
+                ? b.popularity - a.popularity || b.createdAtMs - a.createdAtMs
+                : b.createdAtMs - a.createdAtMs || b.popularity - a.popularity);
+            const selected = [];
+            const selectedIds = new Set();
+
+            while (selected.length < Math.min(5, sortedPlaylists.length)) {
+                let nextPlaylist = sortedPlaylists.find(playlist =>
+                    !selectedIds.has(playlist.id) && !homeDramaUsedPlaylistIds.has(playlist.id));
+                if (!nextPlaylist) {
+                    homeDramaUsedPlaylistIds.clear();
+                    nextPlaylist = sortedPlaylists.find(playlist => !selectedIds.has(playlist.id));
+                }
+                if (!nextPlaylist) break;
+                selected.push(nextPlaylist);
+                selectedIds.add(nextPlaylist.id);
+                homeDramaUsedPlaylistIds.add(nextPlaylist.id);
+            }
+
+            for (let index = 0; selected.length < 5; index++) {
+                selected.push(sortedPlaylists[index % sortedPlaylists.length]);
+            }
+            homeDramaSuggestionSelections[slotIndex] = { isPopularSlot, playlists: selected };
+            return homeDramaSuggestionSelections[slotIndex];
+        }
+
+        function setHomeDramaPreview(card, shouldPreview) {
+            if (!card || !card.isConnected) return;
+            if (shouldPreview) {
+                if (activeHomeDramaPreviewCard === card) return;
+                if (activeHomeDramaPreviewCard) setHomeDramaPreview(activeHomeDramaPreviewCard, false);
+                activeHomeDramaPreviewCard = card;
+                card.classList.add('is-preview-active');
+                const video = card.querySelector('.drama-suggestion-preview');
+                if (video) {
+                    if (!video.src) {
+                        video.src = video.dataset.src;
+                        video.load();
+                    }
+                    video.play().catch(() => {});
+                }
+                return;
+            }
+
+            card.classList.remove('is-preview-active');
+            const video = card.querySelector('.drama-suggestion-preview');
+            if (video) {
+                video.pause();
+                video.currentTime = 0;
+            }
+            if (activeHomeDramaPreviewCard === card) activeHomeDramaPreviewCard = null;
+        }
+
+        function createHomeDramaSuggestionRow(slotIndex) {
+            const selection = getHomeDramaSuggestionSelection(slotIndex);
+            const row = document.createElement('section');
+            row.className = 'drama-suggestion-row';
+            row.setAttribute('aria-label', selection.isPopularSlot
+                ? 'Popular Flicks Drama suggestions'
+                : 'Latest Flicks Drama suggestions');
+
+            const heading = document.createElement('h3');
+            heading.className = 'drama-suggestion-heading';
+            heading.textContent = selection.isPopularSlot
+                ? 'Popular Flicks Drama'
+                : 'Latest Flicks Drama';
+            const browseLink = document.createElement('a');
+            browseLink.href = 'flicks.html?mode=drama';
+            browseLink.textContent = 'See all';
+            browseLink.setAttribute('aria-label', 'See all Flicks Drama playlists');
+            heading.appendChild(browseLink);
+
+            const list = document.createElement('div');
+            list.className = 'drama-suggestion-list';
+            selection.playlists.forEach(playlist => {
+                const card = document.createElement('a');
+                card.className = 'drama-suggestion-card';
+                card.href = `flicks.html?dramaPlaylistId=${encodeURIComponent(playlist.id)}&dramaEpisodeId=${encodeURIComponent(playlist.firstEpisode.id)}`;
+                card.setAttribute('aria-label', `${playlist.name || 'Flicks Drama playlist'}, episode ${playlist.firstEpisode.episodeNumber || 1}`);
+
+                const thumbnail = document.createElement('div');
+                thumbnail.className = 'drama-suggestion-thumbnail';
+                const image = document.createElement('img');
+                image.className = 'drama-suggestion-cover';
+                image.src = playlist.coverImage || 'logo.png';
+                image.alt = playlist.name || 'Flicks Drama playlist';
+                image.loading = 'lazy';
+                image.decoding = 'async';
+                image.onerror = () => { image.src = 'logo.png'; };
+
+                const preview = document.createElement('video');
+                preview.className = 'drama-suggestion-preview';
+                preview.dataset.src = playlist.firstEpisode.video;
+                preview.muted = true;
+                preview.playsInline = true;
+                preview.loop = true;
+                preview.preload = 'none';
+                thumbnail.append(image, preview);
+
+                const details = document.createElement('div');
+                details.className = 'drama-suggestion-details';
+                const title = document.createElement('strong');
+                title.textContent = playlist.name || 'Untitled Flicks Drama';
+                const episodeTitle = document.createElement('span');
+                episodeTitle.textContent = playlist.firstEpisode.title || `F-D EP.${playlist.firstEpisode.episodeNumber || 1}`;
+                details.append(title, episodeTitle);
+                card.append(thumbnail, details);
+
+                card.addEventListener('pointerenter', () => {
+                    homeDramaHoveredCard = card;
+                    setHomeDramaPreview(card, true);
+                });
+                card.addEventListener('pointerleave', () => {
+                    if (homeDramaHoveredCard === card) homeDramaHoveredCard = null;
+                    setHomeDramaPreview(card, false);
+                });
+                card.addEventListener('focus', () => {
+                    homeDramaHoveredCard = card;
+                    setHomeDramaPreview(card, true);
+                });
+                card.addEventListener('blur', () => {
+                    if (homeDramaHoveredCard === card) homeDramaHoveredCard = null;
+                    setHomeDramaPreview(card, false);
+                });
+                list.appendChild(card);
+            });
+
+            row.append(heading, list);
+            const previewObserver = new IntersectionObserver(() => {
+                if (homeDramaHoveredCard) return;
+                const listRect = list.getBoundingClientRect();
+                const listCenter = listRect.left + listRect.width / 2;
+                let centeredCard = null;
+                let nearestDistance = Infinity;
+                list.querySelectorAll('.drama-suggestion-card').forEach(card => {
+                    const rect = card.getBoundingClientRect();
+                    const distance = Math.abs(rect.left + rect.width / 2 - listCenter);
+                    if (distance < nearestDistance && distance <= rect.width * 0.55) {
+                        nearestDistance = distance;
+                        centeredCard = card;
+                    }
+                });
+                if (centeredCard) setHomeDramaPreview(centeredCard, true);
+                else if (activeHomeDramaPreviewCard && list.contains(activeHomeDramaPreviewCard)) {
+                    setHomeDramaPreview(activeHomeDramaPreviewCard, false);
+                }
+            }, { root: list, threshold: [0.65, 0.9] });
+            homeDramaPreviewObservers.push(previewObserver);
+            list.querySelectorAll('.drama-suggestion-card').forEach(card => previewObserver.observe(card));
+            list.addEventListener('scroll', () => requestAnimationFrame(() => {
+                const listRect = list.getBoundingClientRect();
+                if (listRect.bottom < 0 || listRect.top > window.innerHeight) {
+                    if (activeHomeDramaPreviewCard && list.contains(activeHomeDramaPreviewCard)) {
+                        setHomeDramaPreview(activeHomeDramaPreviewCard, false);
+                    }
+                    return;
+                }
+                const listCenter = listRect.left + listRect.width / 2;
+                const cards = [...list.querySelectorAll('.drama-suggestion-card')];
+                const centeredCard = cards
+                    .filter(card => {
+                        const rect = card.getBoundingClientRect();
+                        return rect.left < listRect.right && rect.right > listRect.left &&
+                            Math.abs(rect.left + rect.width / 2 - listCenter) <= rect.width * 0.55;
+                    })
+                    .sort((a, b) => {
+                        const aRect = a.getBoundingClientRect();
+                        const bRect = b.getBoundingClientRect();
+                        return Math.abs(aRect.left + aRect.width / 2 - listCenter) -
+                            Math.abs(bRect.left + bRect.width / 2 - listCenter);
+                    })[0];
+                if (centeredCard) setHomeDramaPreview(centeredCard, true);
+                else if (activeHomeDramaPreviewCard && list.contains(activeHomeDramaPreviewCard)) {
+                    setHomeDramaPreview(activeHomeDramaPreviewCard, false);
+                }
+            }), { passive: true });
+            return row;
         }
 
         function refreshHomeFeedAfterAuxiliaryLoads() {
@@ -7453,9 +7838,6 @@
             }
             if (eligibleAds.length === 0) return;
             
-            // Increment limit immediately so leaving early counts against the limit
-            localStorage.setItem(adLimitKey, adViews + 1);
-
             // Fetch author monetization status once to save database reads
             let isAuthorMonetized = false;
             if (authorUid) {
@@ -7473,6 +7855,7 @@
             const container = document.getElementById('blog-ad-miniplayer');
             const player = document.getElementById('blog-ad-video');
             const link = document.getElementById('blog-ad-link');
+            let blogAdLimitCounted = false;
             
             const playNextAd = () => {
                 if (currentAdIndex >= playlist.length) {
@@ -7496,23 +7879,42 @@
                 if(window.lucide) window.lucide.createIcons();
 
                 let adEndedHandled = false;
+                let adImpressionCounted = false;
+                let adImpressionPending = false;
+                let lastImpressionAttemptTime = -1;
+
+                const recordVerifiedImpression = async () => {
+                    if (adImpressionCounted || adImpressionPending || player.paused) return;
+                    const adPlaybackTime = adToPlay.adStartTime !== undefined
+                        ? player.currentTime - adToPlay.adStartTime
+                        : player.currentTime;
+                    if (adPlaybackTime < 5) return;
+                    if (adPlaybackTime - lastImpressionAttemptTime < 1) return;
+                    lastImpressionAttemptTime = adPlaybackTime;
+                    adImpressionPending = true;
+                    try {
+                        const counted = await recordAdImpression(
+                            adToPlay.id,
+                            isAuthorMonetized ? blogId : null,
+                            "blog"
+                        );
+                        adImpressionCounted = true;
+                        if (counted && !blogAdLimitCounted) {
+                            localStorage.setItem(adLimitKey, String(adViews + 1));
+                            blogAdLimitCounted = true;
+                        }
+                        if (counted) adToPlay.impressions_served = (Number(adToPlay.impressions_served) || 0) + 1;
+                    } catch (error) {
+                        console.warn("Failed to record verified blog ad impression:", error);
+                    } finally {
+                        adImpressionPending = false;
+                    }
+                };
                 
                 const triggerAdEnd = () => {
                     if (adEndedHandled) return;
                     adEndedHandled = true;
                     player.pause();
-                    
-                     if (isAuthorMonetized) updateDoc(doc(db, "blogs", blogId), { adImpressions: increment(1) }).catch(e=>{ console.warn("Failed to track ad impression for blog:", e.message); });
-                    if (adToPlay.impressions_served !== undefined) {
-                        if (adToPlay.impressions_served + 1 >= adToPlay.impressions_goal) {
-                            updateDoc(doc(db, "promotions", adToPlay.id), { impressions_served: increment(1), status: 'expired' }).catch(e=>{ console.warn("Failed to update promotion impressions:", e.message); });
-                        } else {
-                            updateDoc(doc(db, "promotions", adToPlay.id), { impressions_served: increment(1) }).catch(e=>{ console.warn("Failed to update promotion impressions:", e.message); });
-                        }
-                    } else {
-                        updateDoc(doc(db, "promotions", adToPlay.id), { impressions_served: increment(1) }).catch(e=>{ console.warn("Failed to update promotion impressions:", e.message); });
-                        adToPlay.impressions_served += 1;
-                    }
                     
                     currentAdIndex++;
                     playNextAd(); // Queue mein agli ad chalao
@@ -7537,6 +7939,7 @@
                 };
 
                 player.ontimeupdate = () => {
+                    recordVerifiedImpression();
                     let dur = player.duration || 1;
                     let cTime = player.currentTime || 0;
                     if (adToPlay.adStartTime !== undefined && adToPlay.adEndTime !== undefined) {
@@ -7681,7 +8084,9 @@
             if (fetchedBlogs.length > 0) {
                 document.getElementById('user-blogs-section').style.display = 'block';
                 const grid = document.getElementById('user-blogs-grid');
+                clearHomeDramaPreviews();
                 grid.innerHTML = '';
+                let hasHomeDramaSuggestionRow = false;
                 
                 let bannerAdCount = 0;
                 
@@ -7920,8 +8325,16 @@
                             grid.appendChild(promoDiv);
                         }
                     }
+
+                    if ((index + 1) % 9 === 0 && homeDramaSuggestions.length > 0) {
+                        grid.appendChild(createHomeDramaSuggestionRow(Math.floor(index / 9)));
+                        hasHomeDramaSuggestionRow = true;
+                    }
                 });
 
+                if (!hasHomeDramaSuggestionRow && homeDramaSuggestions.length > 0) {
+                    grid.appendChild(createHomeDramaSuggestionRow(0));
+                }
                 if (window.lucide) window.lucide.createIcons();
             }
         }
@@ -8391,6 +8804,8 @@
             }
             try {
                 await addDoc(collection(db, "reports"), {
+                    contentType: 'content',
+                    contentId: id,
                     blogId: id,
                     reporterUid: auth.currentUser.uid,
                     reason: reason,
@@ -8414,6 +8829,7 @@
             if (reason) {
                 try {
                     await addDoc(collection(db, "copyright_claims"), {
+                        contentType: 'video',
                         blogId: id,
                         claimerUid: auth.currentUser.uid,
                         reason: reason,

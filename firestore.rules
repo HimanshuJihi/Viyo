@@ -1,9 +1,51 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function canManagePromotions() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+            .get('adminPermissions', {}).get('canAccessPromotions', false) == true);
+    }
+
+    function ownsPromotionBlog(blogId) {
+      return request.auth != null &&
+        blogId is string &&
+        exists(/databases/$(database)/documents/blogs/$(blogId)) &&
+        get(/databases/$(database)/documents/blogs/$(blogId)).data.authorUid == request.auth.uid;
+    }
+
+    function isSingleApprovedImpressionIncrement() {
+      return request.auth != null &&
+        resource.data.status == 'approved' &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['impressions_served', 'status']) &&
+        request.resource.data.get('impressions_served', 0) ==
+          resource.data.get('impressions_served', 0) + 1 &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) ||
+          (request.resource.data.status == 'expired' &&
+            request.resource.data.get('impressions_served', 0) >=
+              resource.data.get('impressions_goal', 1)));
+    }
+
     match /blogs/{document} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow create: if request.auth != null &&
+        (canManagePromotions() ||
+          (!request.resource.data.keys().hasAny(['promoFrequency', 'promoExpiry']) &&
+            request.resource.data.get('isPromoted', false) != true));
+      allow update: if request.auth != null &&
+        (canManagePromotions() ||
+          !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['isPromoted', 'promoFrequency', 'promoExpiry']) ||
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isPromoted']) &&
+            request.resource.data.get('isPromoted', false) == false));
+      allow delete: if request.auth != null;
+    }
+
+    match /blogs/{blogId}/{subcollection}/{document=**} {
+      allow read, write: if request.auth != null;
     }
 
     match /stories/{document} {
@@ -26,18 +68,36 @@ service cloud.firestore {
 
     match /promotions/{promotionId} {
       allow read: if resource.data.status == 'approved' || request.auth != null;
-      allow write: if request.auth != null;
+      allow create: if request.auth != null &&
+        request.resource.data.get('uid', null) == request.auth.uid &&
+        (ownsPromotionBlog(request.resource.data.get('blogId', null)) ||
+          request.resource.data.get('type', null) in
+            ['external', 'preroll', 'blog_ad', 'flicks_drama_ad']);
+      allow update: if canManagePromotions() ||
+        isSingleApprovedImpressionIncrement() ||
+        (request.auth != null &&
+          request.resource.data.get('uid', null) == resource.data.get('uid', null) &&
+          request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['impressions_served', 'adClicks', 'status']) &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) ||
+            (request.resource.data.status == 'expired' && resource.data.status == 'approved')));
+      allow delete: if canManagePromotions();
     }
 
     match /playlists/{playlistId} {
       allow read: if request.auth != null ||
-        (resource.data.visibility == 'public' && resource.data.status == 'published');
+        (resource.data.visibility == 'public' &&
+          (resource.data.status == 'published' ||
+            (resource.data.type == 'flicks-drama-building' &&
+              resource.data.status == 'building')));
       allow write: if request.auth != null;
 
       match /episodes/{episodeId} {
         allow read: if request.auth != null ||
           (get(/databases/$(database)/documents/playlists/$(playlistId)).data.visibility == 'public' &&
-            get(/databases/$(database)/documents/playlists/$(playlistId)).data.status == 'published');
+            (get(/databases/$(database)/documents/playlists/$(playlistId)).data.status == 'published' ||
+              (get(/databases/$(database)/documents/playlists/$(playlistId)).data.type == 'flicks-drama-building' &&
+                get(/databases/$(database)/documents/playlists/$(playlistId)).data.status == 'building')));
         allow write: if request.auth != null;
       }
     }
@@ -50,8 +110,9 @@ service cloud.firestore {
       }
     }
 
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+    match /{collectionName}/{document=**} {
+      allow read, write: if request.auth != null &&
+        collectionName != 'blogs' && collectionName != 'promotions';
     }
   }
 }
