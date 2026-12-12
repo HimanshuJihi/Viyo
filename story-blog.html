@@ -221,7 +221,7 @@
                     statusMessage: textLayers[0]?.text || '',
                     texts: textLayers.map(layer => ({ text: layer.text, x: layer.x, y: layer.y, color: layer.color, size: layer.size, font: layer.font, bgColor: '#000000', bgAlpha: .35, borderColor: '#ffffff', borderSize: 0, textOutlineColor: '#000000', textOutlineSize: 2, animation: 'none', rotation: 0 })),
                     storyGradient: storyMode === 'blank' ? storyBackground : 'none', storyTimeline: [], storyDrawing: null, imageFilter: storyFilter, mentionedUids: [], mentionMap: {},
-                    imageType: imageType, timestamp: new Date().toISOString(), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), likes: [], viewers: []
+                    imageType: imageType, timestamp: new Date().toISOString(), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), likes: [], viewers: [], viewedByUids: []
                 };
                 await addDoc(collection(db, 'stories'), story);
                 setStatus('Story published successfully.');

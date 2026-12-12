@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -978,6 +981,22 @@ class _ViyouProfileSetupPageState extends State<ViyouProfileSetupPage> {
   );
 }
 
+class _ViyouSearchResult {
+  const _ViyouSearchResult({
+    required this.id,
+    required this.kind,
+    required this.data,
+    required this.score,
+    this.blog,
+  });
+
+  final String id;
+  final String kind;
+  final Map<String, dynamic> data;
+  final int score;
+  final BlogRecord? blog;
+}
+
 class ViyouSearchPage extends StatefulWidget {
   const ViyouSearchPage({super.key, this.initialQuery = ''});
 
@@ -994,8 +1013,11 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
 
   late final TextEditingController _queryController;
   Timer? _debounce;
-  Future<List<BlogRecord>>? _resultsFuture;
-  Future<List<BlogRecord>>? _suggestionsFuture;
+  Future<List<_ViyouSearchResult>>? _resultsFuture;
+  Future<List<_ViyouSearchResult>>? _suggestionsFuture;
+  Future<List<_ViyouSearchResult>>? _fallbackRecommendationsFuture;
+  String _selectedFilter = 'all';
+  String _selectedSort = 'relevance';
   bool _showSuggestions = false;
 
   @override
@@ -1007,79 +1029,182 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
     }
   }
 
-  Future<List<BlogRecord>> _search(String rawQuery) async {
-    final query = _normalizeSearchText(rawQuery);
-    final collection = FirebaseFirestore.instance.collection('blogs');
-    if (query.isEmpty) {
+  Future<List<_ViyouSearchResult>> _search(String rawQuery) async {
+    final normalized = _normalizeSearchText(rawQuery);
+    final firestore = FirebaseFirestore.instance;
+    final collection = firestore.collection('blogs');
+    if (normalized.isEmpty) {
       final recent = await collection
           .where('status', isEqualTo: 'published')
           .limit(40)
           .get();
-      final results = recent.docs.map(BlogRecord.fromDocument).toList()
-        ..sort((a, b) => b.date.compareTo(a.date));
-      return results.take(20).toList();
+      return recent.docs.map((document) {
+        final blog = BlogRecord.fromDocument(document);
+        return _ViyouSearchResult(
+          id: document.id,
+          kind: _kindForBlog(blog),
+          data: document.data(),
+          score: 0,
+          blog: blog,
+        );
+      }).toList()..sort(
+        (a, b) => _searchTimestamp(b.data).compareTo(_searchTimestamp(a.data)),
+      );
     }
 
-    final terms = _searchTerms(query);
-    final searchQueries = <Future<QuerySnapshot<Map<String, dynamic>>>>[
-      collection
-          .where('titleLower', isGreaterThanOrEqualTo: query)
-          .where('titleLower', isLessThan: '$query\uf8ff')
+    final terms = _searchTerms(normalized);
+    final firstTerm = terms.first;
+    final userQueries = <Future<QuerySnapshot<Map<String, dynamic>>>>[
+      firestore
+          .collection('users')
+          .where('usernameLower', isGreaterThanOrEqualTo: normalized)
+          .where('usernameLower', isLessThan: '$normalized\uf8ff')
           .limit(30)
           .get(),
-      collection.where('keywords', arrayContains: query).limit(30).get(),
+      firestore
+          .collection('users')
+          .where('nameLower', isGreaterThanOrEqualTo: normalized)
+          .where('nameLower', isLessThan: '$normalized\uf8ff')
+          .limit(30)
+          .get(),
+      firestore
+          .collection('users')
+          .where('searchKeywords', arrayContains: firstTerm)
+          .limit(30)
+          .get(),
     ];
-    for (final term in terms.take(5)) {
-      if (term == query) continue;
-      searchQueries.addAll([
-        collection
-            .where('titleLower', isGreaterThanOrEqualTo: term)
-            .where('titleLower', isLessThan: '$term\uf8ff')
-            .limit(20)
-            .get(),
-        collection.where('keywords', arrayContains: term).limit(20).get(),
-      ]);
+    final blogQueries = <Future<QuerySnapshot<Map<String, dynamic>>>>[
+      collection
+          .where('titleLower', isGreaterThanOrEqualTo: normalized)
+          .where('titleLower', isLessThan: '$normalized\uf8ff')
+          .limit(30)
+          .get(),
+      collection
+          .where('searchKeywords', arrayContains: firstTerm)
+          .limit(30)
+          .get(),
+      collection.where('keywords', arrayContains: normalized).limit(30).get(),
+    ];
+    final playlistQueries = <Future<QuerySnapshot<Map<String, dynamic>>>>[
+      firestore
+          .collection('playlists')
+          .where('searchKeywords', arrayContains: firstTerm)
+          .limit(30)
+          .get(),
+      firestore
+          .collection('playlists')
+          .where('type', isEqualTo: 'flicks-drama')
+          .where('visibility', isEqualTo: 'public')
+          .where('status', isEqualTo: 'published')
+          .limit(30)
+          .get(),
+      firestore
+          .collection('playlists')
+          .where('category', isEqualTo: 'Flicks Drama')
+          .where('visibility', isEqualTo: 'public')
+          .where('status', isEqualTo: 'published')
+          .limit(30)
+          .get(),
+    ];
+    final snapshots = await Future.wait([
+      ...userQueries,
+      ...blogQueries,
+      ...playlistQueries,
+    ]);
+    final results = <String, _ViyouSearchResult>{};
+    for (final document in snapshots[0].docs) {
+      _addSearchCandidate(
+        results,
+        document.id,
+        'account',
+        document.data(),
+        normalized,
+        isUser: true,
+        keyPrefix: 'account:',
+      );
     }
-
-    final snapshots = await Future.wait(searchQueries);
-    final documents = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
-    for (final snapshot in snapshots) {
+    for (final document in snapshots[1].docs) {
+      _addSearchCandidate(
+        results,
+        document.id,
+        'account',
+        document.data(),
+        normalized,
+        isUser: true,
+        keyPrefix: 'account:',
+      );
+    }
+    for (final document in snapshots[2].docs) {
+      _addSearchCandidate(
+        results,
+        document.id,
+        'account',
+        document.data(),
+        normalized,
+        isUser: true,
+        keyPrefix: 'account:',
+      );
+    }
+    for (final snapshot
+        in snapshots.skip(userQueries.length).take(blogQueries.length)) {
       for (final document in snapshot.docs) {
-        documents[document.id] = document;
-      }
-    }
-
-    final results = <BlogRecord>[];
-    final scores = <String, int>{};
-    void addRankedResults(
-      Iterable<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
-    ) {
-      for (final document in docs) {
-        if (scores.containsKey(document.id)) continue;
         final data = document.data();
-        if (data['status'] != 'published') continue;
-        final post = BlogRecord.fromDocument(document);
-        final score = _searchScore(post, data, query, terms);
-        if (score <= 0) continue;
-        scores[document.id] = score;
-        results.add(post);
+        if (data['status'] != 'published' ||
+            (data['visibility'] != null && data['visibility'] != 'public')) {
+          continue;
+        }
+        final blog = BlogRecord.fromDocument(document);
+        _addSearchCandidate(
+          results,
+          document.id,
+          _kindForBlog(blog),
+          data,
+          normalized,
+          blog: blog,
+          keyPrefix: 'blog:',
+        );
+      }
+    }
+    for (final snapshot in snapshots.skip(
+      userQueries.length + blogQueries.length,
+    )) {
+      for (final document in snapshot.docs) {
+        final data = document.data();
+        if (data['status'] != 'published' || data['visibility'] != 'public') {
+          continue;
+        }
+        _addSearchCandidate(
+          results,
+          document.id,
+          'flicks-drama',
+          data,
+          normalized,
+          keyPrefix: 'drama:',
+        );
       }
     }
 
-    addRankedResults(documents.values);
     if (results.length < 5) {
       final recent = await collection
           .where('status', isEqualTo: 'published')
           .limit(120)
           .get();
-      addRankedResults(recent.docs);
+      for (final document in recent.docs) {
+        final blog = BlogRecord.fromDocument(document);
+        _addSearchCandidate(
+          results,
+          document.id,
+          _kindForBlog(blog),
+          document.data(),
+          normalized,
+          blog: blog,
+          keyPrefix: 'blog:',
+        );
+      }
     }
-    results.sort((a, b) {
-      final byRelevance = (scores[b.id] ?? 0).compareTo(scores[a.id] ?? 0);
-      if (byRelevance != 0) return byRelevance;
-      return b.date.compareTo(a.date);
-    });
-    return results.take(30).toList();
+    final ranked = results.values.toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+    return ranked.take(50).toList();
   }
 
   String _normalizeSearchText(String value) => value
@@ -1130,59 +1255,196 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
     return terms.isEmpty ? [query] : terms;
   }
 
-  int _searchScore(
-    BlogRecord post,
+  String _kindForBlog(BlogRecord post) => post.isFlicker
+      ? 'flicks'
+      : post.video != null || post.youtubeUrl != null
+      ? 'videos'
+      : 'blogs';
+
+  void _addSearchCandidate(
+    Map<String, _ViyouSearchResult> results,
+    String id,
+    String kind,
     Map<String, dynamic> data,
-    String query,
-    List<String> terms,
+    String query, {
+    bool isUser = false,
+    BlogRecord? blog,
+    String keyPrefix = '',
+  }) {
+    final score = _searchScore(data, query, isUser: isUser);
+    if (score <= 0) return;
+    results['$keyPrefix$id'] = _ViyouSearchResult(
+      id: id,
+      kind: kind,
+      data: data,
+      score: score,
+      blog: blog,
+    );
+  }
+
+  int _searchScore(
+    Map<String, dynamic> data,
+    String query, {
+    bool isUser = false,
+  }) {
+    final fields = isUser
+        ? [
+            data['username'],
+            data['usernameLower'],
+            data['name'],
+            data['nameLower'],
+            data['bio'],
+          ]
+        : [
+            data['title'],
+            data['name'],
+            data['firstEpisodeTitle'],
+            data['description'],
+            data['content'],
+            data['author'],
+            data['authorName'],
+            data['category'],
+            data['contentCategory'],
+            data['searchKeywords'],
+            data['keywords'],
+            data['tags'],
+          ];
+    final texts = <String>[];
+    for (final field in fields) {
+      if (field is Iterable && field is! String) {
+        texts.addAll(field.map((value) => '$value'.toLowerCase()));
+      } else if (field != null) {
+        texts.add('$field'.toLowerCase());
+      }
+    }
+    final fieldTokens = texts
+        .join(' ')
+        .split(RegExp(r'[^a-z0-9_]+'))
+        .where((token) => token.isNotEmpty)
+        .toList();
+    final queryTokens = _searchTerms(query);
+    if (queryTokens.isEmpty || fieldTokens.isEmpty) return 0;
+    var matchedTokens = 0;
+    var typoMatches = 0;
+    for (final term in queryTokens) {
+      final exact = fieldTokens.contains(term);
+      final prefix = fieldTokens.any((token) => token.startsWith(term));
+      final typo =
+          !exact &&
+          !prefix &&
+          term.length >= 3 &&
+          fieldTokens.any((token) => _oneEditApart(term, token));
+      if (!exact && !prefix && !typo) return 0;
+      matchedTokens++;
+      if (typo) typoMatches++;
+    }
+    final username = '${data['usernameLower'] ?? data['username'] ?? ''}'
+        .toLowerCase();
+    final title =
+        '${data['title'] ?? data['name'] ?? data['firstEpisodeTitle'] ?? ''}'
+            .toLowerCase();
+    final normalizedQuery = _normalizeSearchText(query);
+    if (isUser && username == normalizedQuery) return 1200;
+    if (title == normalizedQuery) return 1150;
+    if (title.startsWith(normalizedQuery)) return 1000;
+    if (texts.join(' ').contains(normalizedQuery)) return 900;
+    if (typoMatches > 0) return 450 - typoMatches * 25;
+    return 700 + matchedTokens;
+  }
+
+  bool _oneEditApart(String left, String right) {
+    if ((left.length - right.length).abs() > 1) return false;
+    var leftIndex = 0;
+    var rightIndex = 0;
+    var edits = 0;
+    while (leftIndex < left.length && rightIndex < right.length) {
+      if (left[leftIndex] == right[rightIndex]) {
+        leftIndex++;
+        rightIndex++;
+        continue;
+      }
+      edits++;
+      if (edits > 1) return false;
+      if (left.length > right.length) {
+        leftIndex++;
+      } else if (right.length > left.length) {
+        rightIndex++;
+      } else {
+        leftIndex++;
+        rightIndex++;
+      }
+    }
+    if (leftIndex < left.length || rightIndex < right.length) edits++;
+    return edits <= 1;
+  }
+
+  DateTime _searchTimestamp(Map<String, dynamic> data) {
+    final value = data['date'] ?? data['createdAt'];
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    return DateTime.tryParse('$value') ??
+        DateTime.fromMillisecondsSinceEpoch(0);
+  }
+
+  int _searchPopularity(_ViyouSearchResult result) {
+    if (result.kind == 'account') {
+      final override = result.data['followerCountOverride'];
+      final followers = result.data['followers'];
+      return override is num
+          ? override.toInt()
+          : followers is List
+          ? followers.length
+          : 0;
+    }
+    final views =
+        result.data['views'] ??
+        result.data['totalViews'] ??
+        result.data['flicksDramaViews'];
+    return views is num ? views.toInt() : 0;
+  }
+
+  int _searchLikes(_ViyouSearchResult result) {
+    final likes = result.data['likes'];
+    return likes is List
+        ? likes.length
+        : likes is num
+        ? likes.toInt()
+        : 0;
+  }
+
+  List<_ViyouSearchResult> _sortSearchResults(
+    List<_ViyouSearchResult> results,
   ) {
-    final title = _normalizeSearchText(post.title);
-    final creator = _normalizeSearchText(post.author);
-    final category = _normalizeSearchText(post.category);
-    final content = _normalizeSearchText(post.content);
-    final keywordsValue = data['keywords'];
-    final keywords = keywordsValue is Iterable
-        ? keywordsValue.whereType<String>().map(_normalizeSearchText).toList()
-        : keywordsValue is String
-        ? [_normalizeSearchText(keywordsValue)]
-        : const <String>[];
-    final keywordText = keywords.join(' ');
-
-    var score = 0;
-    if (title == query) {
-      score += 500;
-    } else if (title.startsWith(query)) {
-      score += 350;
-    } else if (title.contains(query)) {
-      score += 240;
-    }
-    if (keywordText.contains(query)) score += 180;
-
-    var matchedTerms = 0;
-    for (final term in terms) {
-      var termScore = 0;
-      if (title.split(' ').contains(term)) {
-        termScore += 30;
-      } else if (title.contains(term)) {
-        termScore += 20;
+    final sorted = List<_ViyouSearchResult>.of(results);
+    sorted.sort((a, b) {
+      if (_selectedSort == 'popular') {
+        final byPopularity = _searchPopularity(
+          b,
+        ).compareTo(_searchPopularity(a));
+        if (byPopularity != 0) return byPopularity;
+        final byLikes = _searchLikes(b).compareTo(_searchLikes(a));
+        if (byLikes != 0) return byLikes;
+      } else if (_selectedSort == 'recent') {
+        final byDate = _searchTimestamp(
+          b.data,
+        ).compareTo(_searchTimestamp(a.data));
+        if (byDate != 0) return byDate;
+      } else {
+        final byRelevance = b.score.compareTo(a.score);
+        if (byRelevance != 0) return byRelevance;
       }
-      if (keywords.any((keyword) => keyword.split(' ').contains(term))) {
-        termScore += 22;
-      }
-      if (creator.contains(term) || category.contains(term)) termScore += 8;
-      if (content.contains(term)) termScore += 3;
-      if (termScore > 0) {
-        matchedTerms++;
-        score += termScore;
-      }
-    }
+      return _searchTimestamp(b.data).compareTo(_searchTimestamp(a.data));
+    });
+    return sorted;
+  }
 
-    final minimumMatches = terms.length <= 2
-        ? terms.length
-        : (terms.length * 0.6).ceil();
-    if (matchedTerms < minimumMatches) return 0;
-    if (matchedTerms == terms.length) score += 25;
-    return score;
+  List<_ViyouSearchResult> _filterSearchResults(
+    List<_ViyouSearchResult> results,
+  ) {
+    final filtered = _selectedFilter == 'all'
+        ? results
+        : results.where((item) => item.kind == _selectedFilter).toList();
+    return _sortSearchResults(filtered);
   }
 
   void _scheduleSearch(String value) {
@@ -1207,29 +1469,116 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
     });
   }
 
-  Future<List<BlogRecord>> _loadSuggestions(String rawQuery) async {
-    final query = rawQuery.trim().toLowerCase();
-    if (query.isEmpty) return const <BlogRecord>[];
-    final collection = FirebaseFirestore.instance.collection('blogs');
+  Future<List<_ViyouSearchResult>> _loadSuggestions(String rawQuery) async {
+    final query = _normalizeSearchText(rawQuery);
+    if (query.isEmpty) return const <_ViyouSearchResult>[];
+    final firestore = FirebaseFirestore.instance;
+    final collection = firestore.collection('blogs');
+    final firstTerm = _searchTerms(query).first;
     final snapshots = await Future.wait([
       collection
           .where('titleLower', isGreaterThanOrEqualTo: query)
           .where('titleLower', isLessThan: '$query\uf8ff')
           .limit(8)
           .get(),
-      collection.where('keywords', arrayContains: query).limit(8).get(),
+      collection
+          .where('searchKeywords', arrayContains: firstTerm)
+          .limit(8)
+          .get(),
+      firestore
+          .collection('users')
+          .where('usernameLower', isGreaterThanOrEqualTo: query)
+          .where('usernameLower', isLessThan: '$query\uf8ff')
+          .limit(8)
+          .get(),
+      firestore
+          .collection('users')
+          .where('searchKeywords', arrayContains: firstTerm)
+          .limit(8)
+          .get(),
     ]);
-    final documents = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
-    for (final snapshot in snapshots) {
+    final results = <String, _ViyouSearchResult>{};
+    for (final snapshot in snapshots.take(2)) {
       for (final document in snapshot.docs) {
-        documents[document.id] = document;
+        final data = document.data();
+        if (data['status'] != 'published') continue;
+        final blog = BlogRecord.fromDocument(document);
+        _addSearchCandidate(
+          results,
+          document.id,
+          _kindForBlog(blog),
+          data,
+          query,
+          blog: blog,
+          keyPrefix: 'blog:',
+        );
       }
     }
-    return documents.values
-        .map(BlogRecord.fromDocument)
-        .where((post) => post.status == 'published')
-        .take(6)
-        .toList();
+    for (final snapshot in snapshots.skip(2)) {
+      for (final document in snapshot.docs) {
+        _addSearchCandidate(
+          results,
+          document.id,
+          'account',
+          document.data(),
+          query,
+          isUser: true,
+          keyPrefix: 'account:',
+        );
+      }
+    }
+    final ranked = results.values.toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+    return ranked.take(6).toList();
+  }
+
+  Future<List<_ViyouSearchResult>> _loadSearchRecommendations() async {
+    final firestore = FirebaseFirestore.instance;
+    final snapshots = await Future.wait([
+      firestore.collection('users').limit(30).get(),
+      firestore
+          .collection('playlists')
+          .where('type', isEqualTo: 'flicks-drama')
+          .where('visibility', isEqualTo: 'public')
+          .where('status', isEqualTo: 'published')
+          .limit(20)
+          .get(),
+      firestore
+          .collection('playlists')
+          .where('category', isEqualTo: 'Flicks Drama')
+          .where('visibility', isEqualTo: 'public')
+          .where('status', isEqualTo: 'published')
+          .limit(20)
+          .get(),
+    ]);
+    final users =
+        snapshots[0].docs
+            .map(
+              (document) => _ViyouSearchResult(
+                id: document.id,
+                kind: 'account',
+                data: document.data(),
+                score: 0,
+              ),
+            )
+            .toList()
+          ..sort(
+            (a, b) => _searchPopularity(b).compareTo(_searchPopularity(a)),
+          );
+    final dramas = <String, _ViyouSearchResult>{};
+    for (final snapshot in snapshots.skip(1)) {
+      for (final document in snapshot.docs) {
+        dramas[document.id] = _ViyouSearchResult(
+          id: document.id,
+          kind: 'flicks-drama',
+          data: document.data(),
+          score: 0,
+        );
+      }
+    }
+    final sortedDramas = dramas.values.toList()
+      ..sort((a, b) => _searchPopularity(b).compareTo(_searchPopularity(a)));
+    return [...users.take(6), ...sortedDramas.take(8)];
   }
 
   Future<void> _toggleVoiceSearch() async {
@@ -1305,18 +1654,41 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
     super.dispose();
   }
 
-  Future<void> _openResult(List<BlogRecord> results, int index) async {
-    final post = results[index];
+  Future<void> _openResult(List<_ViyouSearchResult> results, int index) async {
+    final result = results[index];
+    if (result.kind == 'account') {
+      await _openCreatorProfilePage(context, result.id);
+      return;
+    }
+    if (result.kind == 'flicks-drama') {
+      await _openDramaPlaylistEpisode(context, result.id);
+      return;
+    }
+    final post = result.blog;
+    if (post == null) return;
+    final dramaPlaylistId = result.data['dramaPlaylistId'];
+    if (post.isFlicker &&
+        result.data['isDramaEpisode'] == true &&
+        dramaPlaylistId is String &&
+        dramaPlaylistId.isNotEmpty) {
+      await _openDramaPlaylistEpisode(
+        context,
+        dramaPlaylistId,
+        episodeNumber: (result.data['episodeNumber'] as num?)?.toInt(),
+      );
+      return;
+    }
     if (post.isFlicker) {
+      final flicks = results
+          .where((item) => item.kind == 'flicks' && item.blog != null)
+          .map((item) => item.blog!)
+          .toList();
       await Navigator.push<void>(
         context,
         MaterialPageRoute(
           builder: (_) => _SearchFlickViewerPage(
-            flicks: results.where((item) => item.isFlicker).toList(),
-            initialIndex: results
-                .where((item) => item.isFlicker)
-                .toList()
-                .indexOf(post),
+            flicks: flicks,
+            initialIndex: flicks.indexOf(post),
           ),
         ),
       );
@@ -1335,8 +1707,10 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
     );
   }
 
-  void _applySuggestion(BlogRecord suggestion) {
-    final query = suggestion.title;
+  void _applySuggestion(_ViyouSearchResult suggestion) {
+    final query = suggestion.kind == 'account'
+        ? '${suggestion.data['username'] ?? suggestion.data['name'] ?? ''}'
+        : '${suggestion.data['title'] ?? suggestion.data['name'] ?? ''}';
     _queryController.value = TextEditingValue(
       text: query,
       selection: TextSelection.collapsed(offset: query.length),
@@ -1347,8 +1721,149 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
     });
   }
 
+  Widget _searchResultTile(
+    _ViyouSearchResult result,
+    List<_ViyouSearchResult> allResults,
+    int index,
+  ) {
+    final onTap = () => _openResult(allResults, index);
+    if (result.kind == 'account') {
+      final photo = result.data['photoURL'];
+      final followers = _searchPopularity(result);
+      return Card(
+        child: ListTile(
+          onTap: onTap,
+          leading: CircleAvatar(
+            backgroundImage: _creatorAvatarProvider(
+              photo is String ? photo : null,
+            ),
+            child:
+                _creatorAvatarProvider(photo is String ? photo : null) == null
+                ? const Icon(Icons.person_outline_rounded)
+                : null,
+          ),
+          title: Text(
+            '${result.data['name'] ?? result.data['username'] ?? 'User'}',
+          ),
+          subtitle: Text(
+            '@${result.data['username'] ?? ''} • $followers followers',
+          ),
+          trailing: _CreatorFollowButton(creatorUid: result.id),
+        ),
+      );
+    }
+    if (result.kind == 'flicks-drama') {
+      final cover = result.data['coverImage'];
+      final episodeCount = result.data['episodeCount'];
+      return Card(
+        clipBehavior: Clip.antiAlias,
+        child: ListTile(
+          onTap: onTap,
+          leading: SizedBox(
+            width: 58,
+            height: 72,
+            child: cover is String && cover.isNotEmpty
+                ? Image.network(
+                    cover,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        const Icon(Icons.video_library_outlined),
+                  )
+                : const Icon(Icons.video_library_outlined),
+          ),
+          title: Text(
+            '${result.data['name'] ?? result.data['firstEpisodeTitle'] ?? 'Flicks Drama'}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            '${episodeCount is num ? episodeCount.toInt() : 0} Episodes • ${_searchPopularity(result)} views',
+          ),
+        ),
+      );
+    }
+    final blog = result.blog;
+    if (blog == null) return const SizedBox.shrink();
+    return _SearchResultTile(post: blog, onTap: onTap);
+  }
+
+  Widget _searchEmptyRecommendations() {
+    _fallbackRecommendationsFuture ??= _loadSearchRecommendations();
+    return FutureBuilder<List<_ViyouSearchResult>>(
+      future: _fallbackRecommendationsFuture,
+      builder: (context, snapshot) {
+        final recommendations = snapshot.data ?? const [];
+        final creators = recommendations
+            .where((item) => item.kind == 'account')
+            .toList();
+        final dramas = recommendations
+            .where((item) => item.kind == 'flicks-drama')
+            .toList();
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              'No results found for "${_queryController.text.trim()}"',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Explore trending Flicks Drama or popular creators.',
+              style: TextStyle(color: Colors.grey[400]),
+            ),
+            if (snapshot.connectionState == ConnectionState.waiting)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            if (dramas.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(top: 18, bottom: 8),
+                child: Text(
+                  'Trending Flicks Drama',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              ...dramas.map(
+                (item) => _searchResultTile(
+                  item,
+                  recommendations,
+                  recommendations.indexOf(item),
+                ),
+              ),
+            ],
+            if (creators.isNotEmpty) ...[
+              const Padding(
+                padding: EdgeInsets.only(top: 18, bottom: 8),
+                child: Text(
+                  'Popular Creators',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              ...creators.map(
+                (item) => _searchResultTile(
+                  item,
+                  recommendations,
+                  recommendations.indexOf(item),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    const filters = [
+      ('all', 'All'),
+      ('flicks-drama', 'Flicks Drama'),
+      ('videos', 'Videos'),
+      ('flicks', 'Flicks'),
+      ('blogs', 'Blogs'),
+      ('account', 'Accounts'),
+    ];
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 8,
@@ -1389,11 +1904,66 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
       ),
       body: Column(
         children: [
+          SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    children: [
+                      for (final filter in filters)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: ChoiceChip(
+                            label: Text(filter.$2),
+                            selected: _selectedFilter == filter.$1,
+                            onSelected: (_) =>
+                                setState(() => _selectedFilter = filter.$1),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Sort results',
+                  initialValue: _selectedSort,
+                  onSelected: (value) => setState(() => _selectedSort = value),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'relevance', child: Text('Relevance')),
+                    PopupMenuItem(
+                      value: 'popular',
+                      child: Text('Most Popular'),
+                    ),
+                    PopupMenuItem(value: 'recent', child: Text('Recent')),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.tune_rounded, size: 19),
+                        const SizedBox(width: 4),
+                        Text(
+                          _selectedSort == 'popular'
+                              ? 'Popular'
+                              : _selectedSort == 'recent'
+                              ? 'Recent'
+                              : 'Filters',
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           if (_showSuggestions && _suggestionsFuture != null)
-            FutureBuilder<List<BlogRecord>>(
+            FutureBuilder<List<_ViyouSearchResult>>(
               future: _suggestionsFuture,
               builder: (context, snapshot) {
-                final suggestions = snapshot.data ?? const <BlogRecord>[];
+                final suggestions =
+                    snapshot.data ?? const <_ViyouSearchResult>[];
                 if (suggestions.isEmpty) return const SizedBox.shrink();
                 return Material(
                   color: const Color(0xff151515),
@@ -1404,16 +1974,24 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final suggestion = suggestions[index];
+                      final isAccount = suggestion.kind == 'account';
                       return ListTile(
                         dense: true,
-                        leading: const Icon(Icons.search_rounded, size: 20),
+                        leading: Icon(
+                          isAccount
+                              ? Icons.person_outline_rounded
+                              : Icons.search_rounded,
+                          size: 20,
+                        ),
                         title: Text(
-                          suggestion.title,
+                          '${suggestion.data[isAccount ? 'username' : 'title'] ?? suggestion.data['name'] ?? 'Untitled'}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          '${suggestion.author} • ${suggestion.category}',
+                          isAccount
+                              ? '${suggestion.data['name'] ?? 'Creator account'}'
+                              : '${suggestion.data['author'] ?? ''} • ${suggestion.data['category'] ?? ''}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1427,7 +2005,7 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
           Expanded(
             child: _resultsFuture == null
                 ? const Center(child: Text('Search Viyou content'))
-                : FutureBuilder<List<BlogRecord>>(
+                : FutureBuilder<List<_ViyouSearchResult>>(
                     future: _resultsFuture,
                     builder: (context, snapshot) {
                       if (snapshot.connectionState == ConnectionState.waiting) {
@@ -1438,21 +2016,28 @@ class _ViyouSearchPageState extends State<ViyouSearchPage> {
                           child: Text('Search failed: ${snapshot.error}'),
                         );
                       }
-                      final results = snapshot.data ?? const <BlogRecord>[];
+                      final results =
+                          snapshot.data ?? const <_ViyouSearchResult>[];
                       if (results.isEmpty) {
-                        return const Center(
-                          child: Text('No matching content found'),
+                        return _searchEmptyRecommendations();
+                      }
+                      final visibleResults = _filterSearchResults(results);
+                      if (visibleResults.isEmpty) {
+                        return Center(
+                          child: Text(
+                            'No ${_selectedFilter.replaceAll('-', ' ')} found for "${_queryController.text.trim()}".',
+                          ),
                         );
                       }
                       return ListView.separated(
                         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
-                        itemCount: results.length,
+                        itemCount: visibleResults.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
-                          final post = results[index];
-                          return _SearchResultTile(
-                            post: post,
-                            onTap: () => _openResult(results, index),
+                          return _searchResultTile(
+                            visibleResults[index],
+                            visibleResults,
+                            index,
                           );
                         },
                       );
@@ -1582,6 +2167,7 @@ class _SearchFlickViewerPage extends StatefulWidget {
 class _SearchFlickViewerPageState extends State<_SearchFlickViewerPage> {
   late final PageController _controller;
   late int _activeIndex;
+  bool _isPinching = false;
 
   @override
   void initState() {
@@ -1598,6 +2184,18 @@ class _SearchFlickViewerPageState extends State<_SearchFlickViewerPage> {
     super.dispose();
   }
 
+  void _onPinchChanged(bool isPinching) {
+    if (_isPinching == isPinching) return;
+    setState(() => _isPinching = isPinching);
+    if (!isPinching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _controller.hasClients) {
+          _controller.jumpToPage(_activeIndex);
+        }
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1609,11 +2207,21 @@ class _SearchFlickViewerPageState extends State<_SearchFlickViewerPage> {
       body: PageView.builder(
         controller: _controller,
         scrollDirection: Axis.vertical,
+        physics: _isPinching
+            ? const NeverScrollableScrollPhysics()
+            : const PageScrollPhysics(),
         itemCount: widget.flicks.length,
-        onPageChanged: (index) => setState(() => _activeIndex = index),
+        onPageChanged: (index) {
+          if (_isPinching) {
+            if (index != _activeIndex) _controller.jumpToPage(_activeIndex);
+            return;
+          }
+          setState(() => _activeIndex = index);
+        },
         itemBuilder: (context, index) => _FlickPage(
           blog: widget.flicks[index],
           isActive: index == _activeIndex,
+          onPinchChanged: _onPinchChanged,
         ),
       ),
     );
@@ -1721,6 +2329,7 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
   int _selectedTab = 0;
   int _flicksMode = 0;
   int _currentFlickIndex = 0;
+  bool _flickGestureActive = false;
   String _selectedCategory = 'All';
   String _selectedFeedMode = 'all';
   int _profileSection = 0;
@@ -3963,22 +4572,10 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
       return const <List<Map<String, dynamic>>>[];
     }
 
-    final userDocFuture = FirebaseFirestore.instance
+    final userDoc = await FirebaseFirestore.instance
         .collection('users')
         .doc(currentUserUid)
         .get();
-    final snapshotFuture = FirebaseFirestore.instance
-        .collection('stories')
-        .where(
-          'timestamp',
-          isGreaterThan: Timestamp.fromDate(
-            now.subtract(const Duration(hours: 24)),
-          ),
-        )
-        .orderBy('timestamp', descending: true)
-        .limit(100)
-        .get();
-    final userDoc = await userDocFuture;
     final userData = userDoc.data() ?? const <String, dynamic>{};
     currentUserName =
         '${userData['name'] ?? currentUser?.displayName ?? 'You'}';
@@ -3992,8 +4589,55 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
     };
     final allowedUids = <String>{currentUserUid, ...following};
 
-    final snapshot = await snapshotFuture;
-    final authorIds = snapshot.docs
+    final allowedAuthorIds = allowedUids.toList();
+    final cutoff = now.subtract(const Duration(hours: 24));
+    final storyQueries = <Future<QuerySnapshot<Map<String, dynamic>>>>[];
+    for (var start = 0; start < allowedAuthorIds.length; start += 30) {
+      final authorBatch = allowedAuthorIds.skip(start).take(30).toList();
+      final stories = FirebaseFirestore.instance.collection('stories');
+      storyQueries
+        ..add(
+          stories
+              .where('authorUid', whereIn: authorBatch)
+              .where('timestamp', isGreaterThan: Timestamp.fromDate(cutoff))
+              .orderBy('timestamp', descending: true)
+              .limit(100)
+              .get(),
+        )
+        ..add(
+          stories
+              .where('authorUid', whereIn: authorBatch)
+              .where(
+                'timestamp',
+                isGreaterThanOrEqualTo: cutoff.toUtc().toIso8601String(),
+              )
+              .orderBy('timestamp', descending: true)
+              .limit(100)
+              .get(),
+        );
+    }
+
+    final storySnapshots = await Future.wait(storyQueries);
+    final storyDocuments =
+        <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+    for (final snapshot in storySnapshots) {
+      for (final document in snapshot.docs) {
+        storyDocuments[document.id] = document;
+      }
+    }
+    final recentStories = storyDocuments.values.toList()
+      ..sort((a, b) {
+        final aTimestamp = a.data()['timestamp'];
+        final bTimestamp = b.data()['timestamp'];
+        final aTime = aTimestamp is Timestamp
+            ? aTimestamp.toDate()
+            : DateTime.tryParse('$aTimestamp') ?? DateTime(1970);
+        final bTime = bTimestamp is Timestamp
+            ? bTimestamp.toDate()
+            : DateTime.tryParse('$bTimestamp') ?? DateTime(1970);
+        return bTime.compareTo(aTime);
+      });
+    final authorIds = recentStories
         .map((document) => '${document.data()['authorUid'] ?? ''}')
         .where((uid) => allowedUids.contains(uid))
         .toSet()
@@ -4011,7 +4655,7 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
     }
 
     final groups = <String, List<Map<String, dynamic>>>{};
-    for (final doc in snapshot.docs) {
+    for (final doc in recentStories) {
       final data = doc.data();
       final authorUid = '${data['authorUid'] ?? ''}';
       final authorPrivacy = authorProfiles[authorUid] ?? const {};
@@ -4110,25 +4754,21 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return false;
     final seenBy = story['seenBy'];
-    if (seenBy is List) {
-      return seenBy.any((item) => item == uid);
-    }
-    return false;
+    final viewedByUids = story['viewedByUids'];
+    return (seenBy is List && seenBy.contains(uid)) ||
+        (viewedByUids is List && viewedByUids.contains(uid));
   }
 
   Future<void> _markStoryAsSeen(String storyId) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null || storyId.isEmpty) return;
     try {
-      final ref = FirebaseFirestore.instance.collection('stories').doc(storyId);
-      final snapshot = await ref.get();
-      final seenBy = snapshot.data()?['seenBy'] as List? ?? const <dynamic>[];
-      if (seenBy.contains(uid)) return;
-      await ref.update({
-        'seenBy': FieldValue.arrayUnion([uid]),
-      });
-    } catch (_) {
-      // safe no-op to keep the UX smooth even if Firestore update fails
+      await _recordStoryView(storyId);
+    } catch (error) {
+      debugPrint('Could not record story view: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update story view')),
+        );
+      }
     }
   }
 
@@ -4187,10 +4827,12 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
     if (result == null) return;
 
     String? mediaUrl;
+    String? storyDrawingUrl;
     String? storyText;
     int storyBackgroundColor = const Color(0xff1f2937).value;
     int storyTextColor = 0xffffffff;
     double storyTextSize = 22;
+    String storyImageFilter = 'none';
     List<Map<String, dynamic>> textStickers = <Map<String, dynamic>>[];
     final List<Color> palette = [
       const Color(0xff1f2937),
@@ -4625,12 +5267,41 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
         storyTextSize = (textResult['fontSize'] as num?)?.toDouble() ?? 22;
         if (storyText == null || storyText.isEmpty) return;
       } else {
-        final media = result == 'image'
-            ? await _pickImageWithCameraChoice(
-                context,
-                purpose: 'capture a story photo',
-              )
-            : await picker.pickVideo(source: ImageSource.gallery);
+        XFile? media;
+        if (result == 'image') {
+          media = await _pickImageWithCameraChoice(
+            context,
+            purpose: 'capture a story photo',
+          );
+        } else {
+          final source = await showModalBottomSheet<ImageSource>(
+            context: context,
+            backgroundColor: const Color(0xff171717),
+            builder: (sheetContext) => SafeArea(
+              child: Wrap(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.videocam_outlined),
+                    title: const Text('Record video'),
+                    onTap: () async {
+                      Navigator.pop(sheetContext, ImageSource.camera);
+                    },
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.video_library_outlined),
+                    title: const Text('Choose from gallery'),
+                    onTap: () async {
+                      Navigator.pop(sheetContext, ImageSource.gallery);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (source != null) {
+            media = await picker.pickVideo(source: source);
+          }
+        }
         if (media == null) return;
 
         final mediaBytes = await media.readAsBytes();
@@ -4645,11 +5316,45 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
             Color selectedTextColor = const Color(0xffffffff);
             String selectedFont = 'Bold';
             String selectedEffect = 'Glow';
+            String selectedFilter = 'none';
             double fontSize = 30;
             String activeTool = 'text';
             int selectedStickerIndex = -1;
+            final strokes = <_StoryStroke>[];
+            _StoryStroke? activeStroke;
+
+            void addDrawingPoint(Offset localPosition, StateSetter redraw) {
+              final box =
+                  canvasKey.currentContext?.findRenderObject() as RenderBox?;
+              if (box == null || box.size.isEmpty) return;
+              activeStroke?.points.add(
+                Offset(
+                  (localPosition.dx / box.size.width).clamp(0.0, 1.0),
+                  (localPosition.dy / box.size.height).clamp(0.0, 1.0),
+                ),
+              );
+              redraw(() {});
+            }
+
+            Future<Uint8List?> renderDrawing() async {
+              if (strokes.isEmpty) return null;
+              final box =
+                  canvasKey.currentContext?.findRenderObject() as RenderBox?;
+              if (box == null || box.size.isEmpty) return null;
+              final recorder = ui.PictureRecorder();
+              final canvas = ui.Canvas(recorder);
+              canvas.scale(720 / box.size.width, 1280 / box.size.height);
+              _StoryDrawingPainter(strokes).paint(canvas, box.size);
+              final image = await recorder.endRecording().toImage(720, 1280);
+              final data = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              image.dispose();
+              return data?.buffer.asUint8List();
+            }
 
             Future<void> showPreview() async {
+              final drawingBytes = await renderDrawing();
               final preview = await showDialog<Map<String, dynamic>>(
                 context: context,
                 builder: (_) => AlertDialog(
@@ -4671,9 +5376,17 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                             children: [
                               Positioned.fill(
                                 child: result == 'image'
-                                    ? Image.memory(
-                                        mediaBytes,
-                                        fit: BoxFit.cover,
+                                    ? ColorFiltered(
+                                        colorFilter:
+                                            _storyImageFilter(selectedFilter) ??
+                                            const ColorFilter.mode(
+                                              Colors.transparent,
+                                              BlendMode.dst,
+                                            ),
+                                        child: Image.memory(
+                                          mediaBytes,
+                                          fit: BoxFit.cover,
+                                        ),
                                       )
                                     : Container(
                                         color: const Color(0xff111827),
@@ -4686,6 +5399,14 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                                         ),
                                       ),
                               ),
+                              if (strokes.isNotEmpty)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: CustomPaint(
+                                      painter: _StoryDrawingPainter(strokes),
+                                    ),
+                                  ),
+                                ),
                               ...stickers.asMap().entries.map((entry) {
                                 final sticker = entry.value;
                                 final color = Color(sticker['color'] as int);
@@ -4763,6 +5484,8 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                         'fontSize': fontSize,
                         'mediaBytes': mediaBytes,
                         'storyStickers': stickers,
+                        'imageFilter': selectedFilter,
+                        'drawingBytes': drawingBytes,
                       }),
                       child: const Text('Publish'),
                     ),
@@ -4866,6 +5589,22 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                                   onTap: () =>
                                       setState(() => activeTool = 'style'),
                                 ),
+                                const SizedBox(height: 10),
+                                _storyToolButton(
+                                  icon: Icons.filter_vintage_outlined,
+                                  label: 'Filter',
+                                  active: activeTool == 'filter',
+                                  onTap: () =>
+                                      setState(() => activeTool = 'filter'),
+                                ),
+                                const SizedBox(height: 10),
+                                _storyToolButton(
+                                  icon: Icons.draw_outlined,
+                                  label: 'Draw',
+                                  active: activeTool == 'draw',
+                                  onTap: () =>
+                                      setState(() => activeTool = 'draw'),
+                                ),
                                 const Spacer(),
                                 FilledButton(
                                   onPressed: showPreview,
@@ -4883,9 +5622,19 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                                     children: [
                                       Positioned.fill(
                                         child: result == 'image'
-                                            ? Image.memory(
-                                                mediaBytes,
-                                                fit: BoxFit.cover,
+                                            ? ColorFiltered(
+                                                colorFilter:
+                                                    _storyImageFilter(
+                                                      selectedFilter,
+                                                    ) ??
+                                                    const ColorFilter.mode(
+                                                      Colors.transparent,
+                                                      BlendMode.dst,
+                                                    ),
+                                                child: Image.memory(
+                                                  mediaBytes,
+                                                  fit: BoxFit.cover,
+                                                ),
                                               )
                                             : Container(
                                                 color: const Color(0xff111827),
@@ -4908,146 +5657,187 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                                               );
                                             }
                                           },
+                                          onPanStart: activeTool == 'draw'
+                                              ? (details) {
+                                                  activeStroke = _StoryStroke(
+                                                    points: [],
+                                                    color: selectedTextColor,
+                                                  );
+                                                  strokes.add(activeStroke!);
+                                                  addDrawingPoint(
+                                                    details.localPosition,
+                                                    setState,
+                                                  );
+                                                }
+                                              : null,
+                                          onPanUpdate: activeTool == 'draw'
+                                              ? (details) => addDrawingPoint(
+                                                  details.localPosition,
+                                                  setState,
+                                                )
+                                              : null,
+                                          onPanEnd: activeTool == 'draw'
+                                              ? (_) => activeStroke = null
+                                              : null,
                                           child: Stack(
-                                            children: stickers.asMap().entries.map((
-                                              entry,
-                                            ) {
-                                              final index = entry.key;
-                                              final sticker = entry.value;
-                                              final isSelected =
-                                                  index == selectedStickerIndex;
-                                              final left =
-                                                  (sticker['x'] as double) *
-                                                  (MediaQuery.of(
-                                                        context,
-                                                      ).size.width -
-                                                      120);
-                                              final top =
-                                                  (sticker['y'] as double) *
-                                                  (MediaQuery.of(
-                                                        context,
-                                                      ).size.height -
-                                                      180);
-                                              final text =
-                                                  sticker['text'] as String;
-                                              final style =
-                                                  sticker['fontStyle']
-                                                      as String;
-                                              final effect =
-                                                  sticker['effect'] as String;
-                                              final stickerFontSize =
-                                                  (sticker['fontSize'] as num)
-                                                      .toDouble();
-                                              final scale =
-                                                  (sticker['scale'] as num?)
-                                                      ?.toDouble() ??
-                                                  1.0;
-                                              final color = Color(
-                                                sticker['color'] as int,
-                                              );
-                                              final isEmoji =
-                                                  sticker['emoji'] == true;
-
-                                              return Positioned(
-                                                left: left,
-                                                top: top,
-                                                child: GestureDetector(
-                                                  onTap: () => setState(
-                                                    () => selectedStickerIndex =
-                                                        index,
-                                                  ),
-                                                  onPanUpdate: (event) {
-                                                    final rect =
-                                                        context.findRenderObject()
-                                                            as RenderBox?;
-                                                    if (rect == null) return;
-                                                    final size = rect.size;
-                                                    final dx =
-                                                        ((left +
-                                                                    event
-                                                                        .delta
-                                                                        .dx) /
-                                                                size.width)
-                                                            .clamp(0.0, 1.0);
-                                                    final dy =
-                                                        ((top +
-                                                                    event
-                                                                        .delta
-                                                                        .dy) /
-                                                                size.height)
-                                                            .clamp(0.0, 1.0);
-                                                    stickers[index]['x'] = dx;
-                                                    stickers[index]['y'] = dy;
-                                                    setState(() {});
-                                                  },
-                                                  child: Transform.scale(
-                                                    scale: scale,
-                                                    child: Container(
-                                                      padding:
-                                                          const EdgeInsets.all(
-                                                            6,
+                                            children: [
+                                              if (strokes.isNotEmpty)
+                                                Positioned.fill(
+                                                  child: IgnorePointer(
+                                                    child: CustomPaint(
+                                                      painter:
+                                                          _StoryDrawingPainter(
+                                                            strokes,
                                                           ),
-                                                      decoration: isSelected
-                                                          ? BoxDecoration(
-                                                              border: Border.all(
-                                                                color: Colors
-                                                                    .white,
-                                                                width: 2,
-                                                              ),
-                                                              borderRadius:
-                                                                  BorderRadius.circular(
-                                                                    10,
-                                                                  ),
-                                                            )
-                                                          : null,
-                                                      child: Text(
-                                                        text,
-                                                        textAlign:
-                                                            TextAlign.center,
-                                                        style: TextStyle(
-                                                          color: color,
-                                                          fontSize:
-                                                              stickerFontSize,
-                                                          fontWeight:
-                                                              style == 'Bold'
-                                                              ? FontWeight.w800
-                                                              : (style ==
-                                                                        'Italic'
-                                                                    ? FontWeight
-                                                                          .w500
-                                                                    : FontWeight
-                                                                          .w700),
-                                                          fontStyle:
-                                                              style == 'Italic'
-                                                              ? FontStyle.italic
-                                                              : FontStyle
-                                                                    .normal,
-                                                          letterSpacing: isEmoji
-                                                              ? 0
-                                                              : 0.5,
-                                                          shadows:
-                                                              effect == 'Glow'
-                                                              ? const [
-                                                                  Shadow(
-                                                                    color: Colors
-                                                                        .black38,
-                                                                    blurRadius:
-                                                                        16,
-                                                                    offset:
-                                                                        Offset(
-                                                                          0,
-                                                                          2,
-                                                                        ),
-                                                                  ),
-                                                                ]
-                                                              : null,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ...stickers.asMap().entries.map((
+                                                entry,
+                                              ) {
+                                                final index = entry.key;
+                                                final sticker = entry.value;
+                                                final isSelected =
+                                                    index ==
+                                                    selectedStickerIndex;
+                                                final left =
+                                                    (sticker['x'] as double) *
+                                                    (MediaQuery.of(
+                                                          context,
+                                                        ).size.width -
+                                                        120);
+                                                final top =
+                                                    (sticker['y'] as double) *
+                                                    (MediaQuery.of(
+                                                          context,
+                                                        ).size.height -
+                                                        180);
+                                                final text =
+                                                    sticker['text'] as String;
+                                                final style =
+                                                    sticker['fontStyle']
+                                                        as String;
+                                                final effect =
+                                                    sticker['effect'] as String;
+                                                final stickerFontSize =
+                                                    (sticker['fontSize'] as num)
+                                                        .toDouble();
+                                                final scale =
+                                                    (sticker['scale'] as num?)
+                                                        ?.toDouble() ??
+                                                    1.0;
+                                                final color = Color(
+                                                  sticker['color'] as int,
+                                                );
+                                                final isEmoji =
+                                                    sticker['emoji'] == true;
+
+                                                return Positioned(
+                                                  left: left,
+                                                  top: top,
+                                                  child: GestureDetector(
+                                                    onTap: () => setState(
+                                                      () =>
+                                                          selectedStickerIndex =
+                                                              index,
+                                                    ),
+                                                    onPanUpdate: (event) {
+                                                      final rect =
+                                                          context.findRenderObject()
+                                                              as RenderBox?;
+                                                      if (rect == null) return;
+                                                      final size = rect.size;
+                                                      final dx =
+                                                          ((left +
+                                                                      event
+                                                                          .delta
+                                                                          .dx) /
+                                                                  size.width)
+                                                              .clamp(0.0, 1.0);
+                                                      final dy =
+                                                          ((top +
+                                                                      event
+                                                                          .delta
+                                                                          .dy) /
+                                                                  size.height)
+                                                              .clamp(0.0, 1.0);
+                                                      stickers[index]['x'] = dx;
+                                                      stickers[index]['y'] = dy;
+                                                      setState(() {});
+                                                    },
+                                                    child: Transform.scale(
+                                                      scale: scale,
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              6,
+                                                            ),
+                                                        decoration: isSelected
+                                                            ? BoxDecoration(
+                                                                border: Border.all(
+                                                                  color: Colors
+                                                                      .white,
+                                                                  width: 2,
+                                                                ),
+                                                                borderRadius:
+                                                                    BorderRadius.circular(
+                                                                      10,
+                                                                    ),
+                                                              )
+                                                            : null,
+                                                        child: Text(
+                                                          text,
+                                                          textAlign:
+                                                              TextAlign.center,
+                                                          style: TextStyle(
+                                                            color: color,
+                                                            fontSize:
+                                                                stickerFontSize,
+                                                            fontWeight:
+                                                                style == 'Bold'
+                                                                ? FontWeight
+                                                                      .w800
+                                                                : (style ==
+                                                                          'Italic'
+                                                                      ? FontWeight
+                                                                            .w500
+                                                                      : FontWeight
+                                                                            .w700),
+                                                            fontStyle:
+                                                                style ==
+                                                                    'Italic'
+                                                                ? FontStyle
+                                                                      .italic
+                                                                : FontStyle
+                                                                      .normal,
+                                                            letterSpacing:
+                                                                isEmoji
+                                                                ? 0
+                                                                : 0.5,
+                                                            shadows:
+                                                                effect == 'Glow'
+                                                                ? const [
+                                                                    Shadow(
+                                                                      color: Colors
+                                                                          .black38,
+                                                                      blurRadius:
+                                                                          16,
+                                                                      offset:
+                                                                          Offset(
+                                                                            0,
+                                                                            2,
+                                                                          ),
+                                                                    ),
+                                                                  ]
+                                                                : null,
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
                                                   ),
-                                                ),
-                                              );
-                                            }).toList(),
+                                                );
+                                              }),
+                                            ],
                                           ),
                                         ),
                                       ),
@@ -5349,6 +6139,60 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
                                             ),
                                           ],
                                         ),
+                                      if (activeTool == 'filter')
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children:
+                                              const {
+                                                'None': 'none',
+                                                'Gray': 'grayscale(100%)',
+                                                'Sepia': 'sepia(100%)',
+                                                'Invert': 'invert(100%)',
+                                                'Hue': 'hue-rotate(90deg)',
+                                                'Contrast':
+                                                    'contrast(150%) saturate(150%)',
+                                              }.entries.map((entry) {
+                                                final active =
+                                                    selectedFilter ==
+                                                    entry.value;
+                                                return ChoiceChip(
+                                                  label: Text(entry.key),
+                                                  selected: active,
+                                                  onSelected: (_) => setState(
+                                                    () => selectedFilter =
+                                                        entry.value,
+                                                  ),
+                                                );
+                                              }).toList(),
+                                        ),
+                                      if (activeTool == 'draw')
+                                        Wrap(
+                                          spacing: 8,
+                                          children: palette.map((color) {
+                                            final active =
+                                                selectedTextColor == color;
+                                            return GestureDetector(
+                                              onTap: () => setState(
+                                                () => selectedTextColor = color,
+                                              ),
+                                              child: Container(
+                                                width: 28,
+                                                height: 28,
+                                                decoration: BoxDecoration(
+                                                  color: color,
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: active
+                                                        ? Colors.white
+                                                        : Colors.transparent,
+                                                    width: 2,
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          }).toList(),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -5372,10 +6216,12 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
             const Color(0xff111827).value;
         storyTextColor = (editorResult['textColor'] as int?) ?? 0xffffffff;
         storyTextSize = (editorResult['fontSize'] as num?)?.toDouble() ?? 26;
+        storyImageFilter = editorResult['imageFilter'] as String? ?? 'none';
         textStickers =
             (editorResult['storyStickers'] as List?)
                 ?.cast<Map<String, dynamic>>() ??
             <Map<String, dynamic>>[];
+        final drawingBytes = editorResult['drawingBytes'] as Uint8List?;
 
         final storyMediaBytes = editorResult['mediaBytes'] as Uint8List?;
         if (storyMediaBytes == null || storyMediaBytes.isEmpty) {
@@ -5393,17 +6239,183 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
           ),
         );
         mediaUrl = await storageRef.getDownloadURL();
+        if (drawingBytes != null && drawingBytes.isNotEmpty) {
+          final drawingRef = FirebaseStorage.instance.ref(
+            'stories/${user.uid}_${DateTime.now().millisecondsSinceEpoch}_draw.png',
+          );
+          await drawingRef.putData(
+            drawingBytes,
+            SettableMetadata(contentType: 'image/png'),
+          );
+          storyDrawingUrl = await drawingRef.getDownloadURL();
+        }
+      }
+
+      String? audioUrl;
+      String? audioTitle;
+      String? audioId;
+      final audioChoice = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Add music?'),
+          content: const Text(
+            'Choose a track from the library or your device.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'skip'),
+              child: const Text('Skip'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, 'device'),
+              child: const Text('Device'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, 'library'),
+              child: const Text('Audio library'),
+            ),
+          ],
+        ),
+      );
+      if (audioChoice == 'library') {
+        final audioSnapshot = await FirebaseFirestore.instance
+            .collection('audios')
+            .orderBy('usageCount', descending: true)
+            .limit(30)
+            .get();
+        final selection =
+            await showModalBottomSheet<
+              QueryDocumentSnapshot<Map<String, dynamic>>
+            >(
+              context: context,
+              backgroundColor: const Color(0xff171717),
+              builder: (sheetContext) => SafeArea(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    const ListTile(
+                      title: Text(
+                        'Choose audio',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    ...audioSnapshot.docs.map(
+                      (audio) => ListTile(
+                        leading: const Icon(Icons.music_note_rounded),
+                        title: Text(
+                          '${audio.data()['title'] ?? 'Audio track'}',
+                        ),
+                        subtitle: Text(
+                          '${audio.data()['artist'] ?? 'Viyou audio'}',
+                        ),
+                        onTap: () => Navigator.pop(sheetContext, audio),
+                      ),
+                    ),
+                    if (audioSnapshot.docs.isEmpty)
+                      const ListTile(title: Text('No tracks available')),
+                  ],
+                ),
+              ),
+            );
+        if (selection != null) {
+          audioUrl = selection.data()['audioUrl'] as String?;
+          audioTitle = '${selection.data()['title'] ?? 'Audio track'}';
+          audioId = selection.id;
+        }
+      } else if (audioChoice == 'device') {
+        final selection = await FilePicker.pickFiles(type: FileType.audio);
+        if (selection.isNotEmpty) {
+          final audioFile = selection.single;
+          final bytes = await audioFile.readAsBytes();
+          if (bytes.isEmpty) {
+            throw StateError('Selected audio file could not be read');
+          }
+          final contentType = switch (audioFile.extension?.toLowerCase()) {
+            'm4a' => 'audio/mp4',
+            'wav' => 'audio/wav',
+            'ogg' => 'audio/ogg',
+            'aac' => 'audio/aac',
+            _ => 'audio/mpeg',
+          };
+          final audioRef = FirebaseStorage.instance.ref(
+            'stories/${user.uid}_${DateTime.now().millisecondsSinceEpoch}_${audioFile.name}',
+          );
+          await audioRef.putData(
+            bytes,
+            SettableMetadata(contentType: contentType),
+          );
+          audioUrl = await audioRef.getDownloadURL();
+          audioTitle = audioFile.name;
+        }
       }
 
       final serializedStickers = textStickers.isEmpty
           ? null
           : jsonEncode(textStickers);
+      final webTextLayers = textStickers.map((sticker) {
+        final x = (sticker['x'] as num?)?.toDouble() ?? 0.5;
+        final y = (sticker['y'] as num?)?.toDouble() ?? 0.5;
+        final style = '${sticker['fontStyle'] ?? 'Bold'}';
+        final effect = '${sticker['effect'] ?? 'None'}';
+        final colorValue = (sticker['color'] as int?) ?? storyTextColor;
+        final colorHex =
+            '#${colorValue.toRadixString(16).padLeft(8, '0').substring(2)}';
+        return <String, dynamic>{
+          'text': '${sticker['text'] ?? ''}',
+          'x': x * 100,
+          'y': y * 100,
+          'color': colorHex,
+          'size': sticker['fontSize'] ?? storyTextSize,
+          'font': style == 'Classic'
+              ? 'serif'
+              : style == 'Italic'
+              ? 'cursive'
+              : 'sans-serif',
+          'bgColor': '#000000',
+          'bgAlpha': effect == 'Glow' ? 0.25 : 0,
+          'borderColor': '#ffffff',
+          'borderSize': 0,
+          'textOutlineColor': '#000000',
+          'textOutlineSize': 0,
+          'animation': effect == 'Bounce' ? 'bounce' : 'none',
+          'rotation': 0,
+          'opacity': 1,
+          'spacing': 0,
+          'zIndex': 20,
+        };
+      }).toList();
+      final mentionNames = RegExp(r'@([\w_]+)')
+          .allMatches(
+            [
+              storyText ?? '',
+              ...textStickers.map((sticker) => '${sticker['text'] ?? ''}'),
+            ].join(' '),
+          )
+          .map((match) => match.group(1)!.toLowerCase())
+          .toSet();
+      final mentionMap = <String, String>{};
+      if (mentionNames.isNotEmpty) {
+        final mentionSnapshot = await FirebaseFirestore.instance
+            .collection('users')
+            .where('usernameLower', whereIn: mentionNames.take(30).toList())
+            .get();
+        for (final profile in mentionSnapshot.docs) {
+          final username = '${profile.data()['usernameLower'] ?? ''}';
+          if (username.isNotEmpty) mentionMap[username] = profile.id;
+        }
+      }
+      final mentionedUids = mentionMap.values.toSet().toList();
+      final createdAt = DateTime.now();
       await FirebaseFirestore.instance.collection('stories').add({
         'authorUid': user.uid,
         'authorName': authorName,
         'authorPhoto': authorPhoto,
         'status': 'active',
         'timestamp': FieldValue.serverTimestamp(),
+        'expiresAt': createdAt
+            .add(const Duration(hours: 24))
+            .toUtc()
+            .toIso8601String(),
         'mediaType': result,
         'statusImage': result == 'image' ? mediaUrl : null,
         'statusVideo': result == 'video' ? mediaUrl : null,
@@ -5412,9 +6424,59 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
         'storyBackgroundColor': storyBackgroundColor,
         'storyTextColor': storyTextColor,
         'storyTextSize': storyTextSize,
+        'storyGradient':
+            '#${storyBackgroundColor.toRadixString(16).padLeft(8, '0').substring(2)}',
+        'textColor':
+            '#${storyTextColor.toRadixString(16).padLeft(8, '0').substring(2)}',
+        'textSize': storyTextSize,
+        'textFont': 'sans-serif',
         'storyTextData': serializedStickers,
+        'texts': webTextLayers,
+        'mentionedUids': mentionedUids,
+        'mentionMap': mentionMap,
+        'storyTimeline': const <Map<String, dynamic>>[],
+        'storyDrawing': storyDrawingUrl,
+        'imageFilter': storyImageFilter,
+        'audioData': audioUrl,
+        'audioTitle': audioTitle,
+        'audioSettings': audioUrl == null
+            ? null
+            : [
+                {
+                  'startTime': 0,
+                  'duration': 15000,
+                  'mediaStart': 0,
+                  'volume': 1,
+                },
+              ],
+        'mediaOverlays': const <Map<String, dynamic>>[],
+        'likes': const <String>[],
+        'viewers': const <Map<String, dynamic>>[],
+        'viewedByUids': const <String>[],
         'seenBy': const <String>[],
       });
+      if (audioId != null) {
+        try {
+          await FirebaseFirestore.instance
+              .collection('audios')
+              .doc(audioId)
+              .update({'usageCount': FieldValue.increment(1)});
+        } catch (error) {
+          debugPrint('Could not update story audio usage: $error');
+        }
+      }
+      for (final recipientUid in mentionedUids.where(
+        (uid) => uid != user.uid,
+      )) {
+        await FirebaseFirestore.instance.collection('notifications').add({
+          'recipientUid': recipientUid,
+          'senderUid': user.uid,
+          'senderName': authorName,
+          'type': 'story_mention',
+          'date': createdAt.toUtc().toIso8601String(),
+          'read': false,
+        });
+      }
 
       if (!mounted) return;
       setState(() {});
@@ -5431,15 +6493,6 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
     int startIndex = 0,
   }) async {
     if (stories.isEmpty) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid != null) {
-      for (final story in stories) {
-        final storyId = '${story['id'] ?? ''}';
-        if (storyId.isNotEmpty && story['authorUid'] != uid) {
-          unawaited(_markStoryAsSeen(storyId));
-        }
-      }
-    }
     await showDialog(
       context: context,
       barrierDismissible: true,
@@ -5447,8 +6500,10 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
         authorUid: authorUid,
         stories: stories,
         initialIndex: startIndex,
+        onStoryShown: (storyId) => unawaited(_markStoryAsSeen(storyId)),
       ),
     );
+    if (mounted) setState(() => _storiesFuture = _loadStoryGroups());
   }
 
   Widget _buildStories() {
@@ -5842,11 +6897,37 @@ class _ViyouHomePageState extends State<ViyouHomePage> {
         return PageView.builder(
           controller: _flicksPageController,
           scrollDirection: Axis.vertical,
+          physics: _flickGestureActive
+              ? const NeverScrollableScrollPhysics()
+              : const PageScrollPhysics(),
           itemCount: flicks.length,
-          onPageChanged: (index) => setState(() => _currentFlickIndex = index),
+          onPageChanged: (index) {
+            if (_flickGestureActive) {
+              _flicksPageController.jumpToPage(_currentFlickIndex);
+              return;
+            }
+            setState(() {
+              _currentFlickIndex = index;
+              _flickGestureActive = false;
+            });
+          },
           itemBuilder: (context, index) => _FlickPage(
             blog: flicks[index],
             isActive: index == _currentFlickIndex,
+            onPinchChanged: (isPinching) {
+              if (index != _currentFlickIndex ||
+                  _flickGestureActive == isPinching) {
+                return;
+              }
+              setState(() => _flickGestureActive = isPinching);
+              if (!isPinching) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted && _flicksPageController.hasClients) {
+                    _flicksPageController.jumpToPage(_currentFlickIndex);
+                  }
+                });
+              }
+            },
           ),
         );
       },
@@ -7004,6 +8085,10 @@ class BlogRecord {
     this.duration = 0,
     this.flickStartTime = 0,
     this.flickEndTime,
+    this.dramaPlaylistId,
+    this.dramaName,
+    this.episodeNumber,
+    this.isDramaEpisode = false,
     this.authorVerified = false,
     this.visibility = 'public',
   });
@@ -7037,6 +8122,10 @@ class BlogRecord {
   final double duration;
   final double flickStartTime;
   final double? flickEndTime;
+  final String? dramaPlaylistId;
+  final String? dramaName;
+  final int? episodeNumber;
+  final bool isDramaEpisode;
   final bool authorVerified;
   final String visibility;
 
@@ -7113,6 +8202,10 @@ class BlogRecord {
       duration: (data['duration'] as num?)?.toDouble() ?? 0,
       flickStartTime: (data['flickStartTime'] as num?)?.toDouble() ?? 0,
       flickEndTime: (data['flickEndTime'] as num?)?.toDouble(),
+      dramaPlaylistId: (data['dramaPlaylistId'] ?? data['dramaId']) as String?,
+      dramaName: data['dramaName'] as String?,
+      episodeNumber: (data['episodeNumber'] as num?)?.toInt(),
+      isDramaEpisode: data['isDramaEpisode'] == true,
       authorVerified: data['authorVerified'] == true,
       visibility: '${data['visibility'] ?? 'public'}',
     );
@@ -7165,6 +8258,10 @@ class BlogRecord {
       duration: (data['duration'] as num?)?.toDouble() ?? 0,
       flickStartTime: (data['flickStartTime'] as num?)?.toDouble() ?? 0,
       flickEndTime: (data['flickEndTime'] as num?)?.toDouble(),
+      dramaPlaylistId: (data['dramaPlaylistId'] ?? data['dramaId']) as String?,
+      dramaName: data['dramaName'] as String?,
+      episodeNumber: (data['episodeNumber'] as num?)?.toInt(),
+      isDramaEpisode: data['isDramaEpisode'] == true,
       authorVerified: data['authorVerified'] == true,
       visibility: '${data['visibility'] ?? 'public'}',
     );
@@ -7503,6 +8600,65 @@ Future<List<FlicksDramaPlaylist>> loadFlicksDramaPlaylists({
   return playlists;
 }
 
+Future<void> _openDramaPlaylistEpisode(
+  BuildContext context,
+  String playlistId, {
+  int? episodeNumber,
+}) async {
+  try {
+    final playlistSnapshot = await FirebaseFirestore.instance
+        .collection('playlists')
+        .doc(playlistId)
+        .get();
+    if (!playlistSnapshot.exists) return;
+    final data = playlistSnapshot.data() ?? const <String, dynamic>{};
+    final episodes = await playlistSnapshot.reference
+        .collection('episodes')
+        .orderBy('episodeNumber')
+        .limit(1)
+        .get();
+    if (episodes.docs.isEmpty) return;
+    final firstEpisode = {
+      'id': episodes.docs.first.id,
+      ...episodes.docs.first.data(),
+    };
+    final views = data['flicksDramaViews'];
+    final playlist = FlicksDramaPlaylist(
+      id: playlistSnapshot.id,
+      name: '${data['name'] ?? 'Flicks Drama'}',
+      description: '${data['description'] ?? ''}',
+      authorUid: '${data['authorUid'] ?? ''}',
+      authorName: '${data['authorName'] ?? 'Viyou creator'}',
+      coverImage: '${data['coverImage'] ?? ''}',
+      firstEpisode: firstEpisode,
+      episodeCount:
+          (data['episodeCount'] as num?)?.toInt() ?? episodes.docs.length,
+      views: views is num ? views.toInt() : 0,
+      adViews: (data['flicksDramaAdViews'] as num?)?.toInt() ?? 0,
+      createdAt: _flicksDramaDate(data['createdAt']),
+    );
+    if (!context.mounted) return;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ViyouFlicksDramaPage(
+          playlists: [playlist],
+          initialPlaylistId: playlistId,
+          initialEpisodeNumber: episodeNumber,
+        ),
+      ),
+    );
+  } on FirebaseException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open Flicks Drama: ${error.message}'),
+        ),
+      );
+    }
+  }
+}
+
 class FlicksDramaPlaylistCard extends StatelessWidget {
   const FlicksDramaPlaylistCard({
     required this.playlist,
@@ -7581,11 +8737,13 @@ class ViyouFlicksDramaPage extends StatelessWidget {
   const ViyouFlicksDramaPage({
     required this.playlists,
     required this.initialPlaylistId,
+    this.initialEpisodeNumber,
     super.key,
   });
 
   final List<FlicksDramaPlaylist> playlists;
   final String initialPlaylistId;
+  final int? initialEpisodeNumber;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -7594,6 +8752,7 @@ class ViyouFlicksDramaPage extends StatelessWidget {
       child: FlicksDramaFeed(
         playlists: playlists,
         initialPlaylistId: initialPlaylistId,
+        initialEpisodeNumber: initialEpisodeNumber,
       ),
     ),
   );
@@ -7603,11 +8762,13 @@ class FlicksDramaFeed extends StatefulWidget {
   const FlicksDramaFeed({
     required this.playlists,
     this.initialPlaylistId,
+    this.initialEpisodeNumber,
     super.key,
   });
 
   final List<FlicksDramaPlaylist> playlists;
   final String? initialPlaylistId;
+  final int? initialEpisodeNumber;
 
   @override
   State<FlicksDramaFeed> createState() => _FlicksDramaFeedState();
@@ -7617,6 +8778,7 @@ class _FlicksDramaFeedState extends State<FlicksDramaFeed> {
   late final PageController _playlistController;
   late int _currentPlaylist;
   bool _adScrollLocked = false;
+  bool _isPinching = false;
 
   @override
   void initState() {
@@ -7634,22 +8796,39 @@ class _FlicksDramaFeedState extends State<FlicksDramaFeed> {
     super.dispose();
   }
 
+  void _onPinchChanged(int index, bool isPinching) {
+    if (index != _currentPlaylist || _isPinching == isPinching) return;
+    setState(() => _isPinching = isPinching);
+    if (!isPinching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _playlistController.hasClients) {
+          _playlistController.jumpToPage(_currentPlaylist);
+        }
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) => PageView.builder(
     controller: _playlistController,
     scrollDirection: Axis.vertical,
-    physics: _adScrollLocked
+    physics: _adScrollLocked || _isPinching
         ? const NeverScrollableScrollPhysics()
         : const PageScrollPhysics(),
     itemCount: widget.playlists.length,
     onPageChanged: (index) => setState(() {
       _currentPlaylist = index;
       _adScrollLocked = false;
+      _isPinching = false;
     }),
     itemBuilder: (context, index) => _FlicksDramaPlaylistView(
       key: ValueKey(widget.playlists[index].id),
       playlist: widget.playlists[index],
       isActive: index == _currentPlaylist,
+      initialEpisodeNumber: index == _currentPlaylist
+          ? widget.initialEpisodeNumber
+          : null,
+      onPinchChanged: (isPinching) => _onPinchChanged(index, isPinching),
       onAdLockChanged: (locked) {
         if (index == _currentPlaylist && mounted && locked != _adScrollLocked) {
           setState(() => _adScrollLocked = locked);
@@ -7668,17 +8847,190 @@ class _DramaFeedItem {
   bool get isAd => ad != null;
 }
 
+class _FlicksGestureSurface extends StatefulWidget {
+  const _FlicksGestureSurface({
+    required this.child,
+    this.onTap,
+    this.onDoubleTap,
+    this.onHorizontalSwipe,
+    this.onPinchOut,
+    this.onPointerCountChanged,
+    this.onEdgeSpeedChanged,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
+  final ValueChanged<int>? onHorizontalSwipe;
+  final VoidCallback? onPinchOut;
+  final ValueChanged<bool>? onPointerCountChanged;
+  final ValueChanged<bool>? onEdgeSpeedChanged;
+
+  @override
+  State<_FlicksGestureSurface> createState() => _FlicksGestureSurfaceState();
+}
+
+class _FlicksGestureSurfaceState extends State<_FlicksGestureSurface> {
+  static const double _edgeWidth = 12;
+  static const Duration _edgeHoldDelay = Duration(milliseconds: 220);
+
+  final Map<int, Offset> _touches = <int, Offset>{};
+  Timer? _edgeHoldTimer;
+  int? _edgePointer;
+  Offset? _edgePointerStart;
+  double _initialPinchDistance = 0;
+  bool _pinchTriggered = false;
+  bool _multiTouchActive = false;
+  bool _edgeSpeedActive = false;
+  double _horizontalDragDistance = 0;
+
+  double _distanceBetweenTouches() {
+    if (_touches.length != 2) return 0;
+    final points = _touches.values.toList(growable: false);
+    return (points[1] - points[0]).distance;
+  }
+
+  void _onPointerDown(PointerDownEvent event, double width) {
+    if (event.kind != PointerDeviceKind.touch) return;
+    _touches[event.pointer] = event.localPosition;
+    if (_touches.length == 2) {
+      _cancelEdgeHold();
+      _initialPinchDistance = _distanceBetweenTouches();
+      _pinchTriggered = false;
+      if (!_multiTouchActive) {
+        _multiTouchActive = true;
+        widget.onPointerCountChanged?.call(true);
+      }
+      return;
+    }
+    if (_touches.length != 1 ||
+        (event.localPosition.dx > _edgeWidth &&
+            width - event.localPosition.dx > _edgeWidth)) {
+      return;
+    }
+    _edgePointer = event.pointer;
+    _edgePointerStart = event.localPosition;
+    _edgeHoldTimer = Timer(_edgeHoldDelay, () {
+      if (!mounted ||
+          !_touches.containsKey(event.pointer) ||
+          _touches.length != 1) {
+        return;
+      }
+      _edgeSpeedActive = true;
+      widget.onEdgeSpeedChanged?.call(true);
+    });
+  }
+
+  void _onPointerMove(PointerMoveEvent event) {
+    if (!_touches.containsKey(event.pointer)) return;
+    _touches[event.pointer] = event.localPosition;
+    if (_edgePointer == event.pointer &&
+        _edgePointerStart != null &&
+        (event.localPosition - _edgePointerStart!).distance > 8) {
+      _cancelEdgeHold();
+    }
+    if (_initialPinchDistance <= 0 || _touches.length != 2 || _pinchTriggered) {
+      return;
+    }
+    final distance = _distanceBetweenTouches();
+    if (distance - _initialPinchDistance <
+        (_initialPinchDistance * 0.12).clamp(20, double.infinity)) {
+      return;
+    }
+    _pinchTriggered = true;
+    widget.onPinchOut?.call();
+  }
+
+  void _onPointerEnd(PointerEvent event) {
+    if (!_touches.containsKey(event.pointer)) return;
+    if (_edgePointer == event.pointer) _cancelEdgeHold();
+    _touches.remove(event.pointer);
+    if (_touches.length < 2 && _multiTouchActive) {
+      _multiTouchActive = false;
+      _initialPinchDistance = 0;
+      _pinchTriggered = false;
+      widget.onPointerCountChanged?.call(false);
+    }
+  }
+
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    final distance = _horizontalDragDistance;
+    _horizontalDragDistance = 0;
+    if (widget.onHorizontalSwipe == null) return;
+    if (distance.abs() >= 55) {
+      widget.onHorizontalSwipe!(distance < 0 ? 1 : -1);
+      return;
+    }
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity.abs() >= 250) {
+      widget.onHorizontalSwipe!(velocity < 0 ? 1 : -1);
+    }
+  }
+
+  void _cancelEdgeHold() {
+    _edgeHoldTimer?.cancel();
+    _edgeHoldTimer = null;
+    _edgePointer = null;
+    _edgePointerStart = null;
+    if (_edgeSpeedActive) {
+      _edgeSpeedActive = false;
+      widget.onEdgeSpeedChanged?.call(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _edgeHoldTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.maxWidth.isFinite
+          ? constraints.maxWidth
+          : MediaQuery.sizeOf(context).width;
+      return Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (event) => _onPointerDown(event, width),
+        onPointerMove: _onPointerMove,
+        onPointerUp: _onPointerEnd,
+        onPointerCancel: _onPointerEnd,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onDoubleTap: widget.onDoubleTap,
+          onHorizontalDragStart: widget.onHorizontalSwipe == null
+              ? null
+              : (_) => _horizontalDragDistance = 0,
+          onHorizontalDragUpdate: widget.onHorizontalSwipe == null
+              ? null
+              : (details) => _horizontalDragDistance += details.delta.dx,
+          onHorizontalDragEnd: widget.onHorizontalSwipe == null
+              ? null
+              : _onHorizontalDragEnd,
+          child: widget.child,
+        ),
+      );
+    },
+  );
+}
+
 class _FlicksDramaPlaylistView extends StatefulWidget {
   const _FlicksDramaPlaylistView({
     required this.playlist,
     required this.isActive,
     required this.onAdLockChanged,
+    required this.onPinchChanged,
+    this.initialEpisodeNumber,
     super.key,
   });
 
   final FlicksDramaPlaylist playlist;
   final bool isActive;
   final ValueChanged<bool> onAdLockChanged;
+  final ValueChanged<bool> onPinchChanged;
+  final int? initialEpisodeNumber;
 
   @override
   State<_FlicksDramaPlaylistView> createState() =>
@@ -7804,6 +9156,8 @@ class _FlicksDramaPlaylistViewState extends State<_FlicksDramaPlaylistView> {
           playlist: widget.playlist,
           items: items,
           onAdLockChanged: widget.onAdLockChanged,
+          onPinchChanged: widget.onPinchChanged,
+          initialEpisodeNumber: widget.initialEpisodeNumber,
         );
       },
     );
@@ -7815,12 +9169,16 @@ class _FlicksDramaEpisodePager extends StatefulWidget {
     required this.playlist,
     required this.items,
     required this.onAdLockChanged,
+    required this.onPinchChanged,
+    this.initialEpisodeNumber,
     super.key,
   });
 
   final FlicksDramaPlaylist playlist;
   final List<_DramaFeedItem> items;
   final ValueChanged<bool> onAdLockChanged;
+  final ValueChanged<bool> onPinchChanged;
+  final int? initialEpisodeNumber;
 
   @override
   State<_FlicksDramaEpisodePager> createState() =>
@@ -7829,6 +9187,7 @@ class _FlicksDramaEpisodePager extends StatefulWidget {
 
 class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
   late final PageController _episodeController;
+  final FocusNode _playerFocusNode = FocusNode(debugLabel: 'Flicks Drama');
   int _currentIndex = 0;
   VideoPlayerController? _videoController;
   bool _adSkipAvailable = false;
@@ -7839,23 +9198,257 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
   bool _adImpressionPending = false;
   Duration? _adImpressionLastAttemptPosition;
   String? _mediaError;
+  bool _controlsHidden = false;
+  bool _isPinching = false;
+  bool _showHeart = false;
+  bool _edgeSpeedHeld = false;
+  bool _keyboardSpeedHeld = false;
+  bool _speedBoosted = false;
+  DateTime? _pinchSwipeSuppressedUntil;
+  Timer? _heartTimer;
 
   _DramaFeedItem get _currentItem => widget.items[_currentIndex];
   bool get _isLocked => _currentItem.isAd && !_adSkipAvailable;
+  Map<String, dynamic>? get _currentEpisode => _currentItem.data;
+  List<String> get _currentEpisodeLikes {
+    final likes = _currentEpisode?['likes'];
+    return likes is List ? likes.whereType<String>().toList() : const [];
+  }
+
+  bool get _currentUserLikedEpisode {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid != null && _currentEpisodeLikes.contains(uid);
+  }
+
+  int get _currentEpisodeLikeCount {
+    final likes = _currentEpisode?['likes'];
+    if (likes is List) return likes.length;
+    return likes is num ? likes.toInt() : 0;
+  }
 
   @override
   void initState() {
     super.initState();
-    _episodeController = PageController();
+    final requestedEpisode = widget.initialEpisodeNumber;
+    final requestedIndex = requestedEpisode == null
+        ? -1
+        : widget.items.indexWhere(
+            (item) => item.data?['episodeNumber'] == requestedEpisode,
+          );
+    _currentIndex = requestedIndex < 0 ? 0 : requestedIndex;
+    _episodeController = PageController(initialPage: _currentIndex);
+    _playerFocusNode.addListener(_onPlayerFocusChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _playerFocusNode.requestFocus();
+    });
     _loadCurrentItem();
   }
 
   @override
   void dispose() {
+    _heartTimer?.cancel();
+    _playerFocusNode.removeListener(_onPlayerFocusChanged);
+    _playerFocusNode.dispose();
     _episodeController.dispose();
     _videoController?.removeListener(_onVideoChanged);
     _videoController?.dispose();
     super.dispose();
+  }
+
+  void _onPlayerFocusChanged() {
+    if (_playerFocusNode.hasFocus || !_keyboardSpeedHeld) return;
+    _keyboardSpeedHeld = false;
+    unawaited(_syncPlaybackSpeed());
+  }
+
+  KeyEventResult _handlePlayerKeyEvent(FocusNode node, KeyEvent event) {
+    if (event.logicalKey == LogicalKeyboardKey.keyH && event is KeyDownEvent) {
+      setState(() => _controlsHidden = !_controlsHidden);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyS) {
+      if (event is KeyDownEvent && !_keyboardSpeedHeld) {
+        _keyboardSpeedHeld = true;
+        unawaited(_syncPlaybackSpeed());
+        return KeyEventResult.handled;
+      }
+      if (event is KeyUpEvent && _keyboardSpeedHeld) {
+        _keyboardSpeedHeld = false;
+        unawaited(_syncPlaybackSpeed());
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _onPointerCountChanged(bool isPinching) {
+    if (_isPinching == isPinching) return;
+    setState(() => _isPinching = isPinching);
+    widget.onPinchChanged(isPinching);
+    if (!isPinching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _episodeController.hasClients) {
+          _episodeController.jumpToPage(_currentIndex);
+        }
+      });
+    }
+  }
+
+  void _toggleControlsVisibility() {
+    if (!mounted) return;
+    _pinchSwipeSuppressedUntil = DateTime.now().add(
+      const Duration(milliseconds: 250),
+    );
+    setState(() => _controlsHidden = !_controlsHidden);
+  }
+
+  Future<void> _syncPlaybackSpeed() async {
+    final shouldBoost = _edgeSpeedHeld || _keyboardSpeedHeld;
+    if (shouldBoost == _speedBoosted) return;
+    final controller = _videoController;
+    if (controller == null || !controller.value.isInitialized) return;
+    try {
+      await controller.setPlaybackSpeed(shouldBoost ? 2 : 1);
+      if (!mounted || !identical(controller, _videoController)) return;
+      setState(() => _speedBoosted = shouldBoost);
+      if ((_edgeSpeedHeld || _keyboardSpeedHeld) != shouldBoost) {
+        unawaited(_syncPlaybackSpeed());
+      }
+    } catch (error) {
+      if (mounted) {
+        _showMessage(context, 'Could not change playback speed: $error');
+      }
+    }
+  }
+
+  void _onEdgeSpeedChanged(bool isActive) {
+    _edgeSpeedHeld = isActive;
+    unawaited(_syncPlaybackSpeed());
+  }
+
+  void _onDoubleTap() {
+    if (!_currentItem.isAd && !_currentUserLikedEpisode) {
+      unawaited(_toggleDramaLike(onlyLike: true));
+    }
+    _heartTimer?.cancel();
+    setState(() => _showHeart = true);
+    _heartTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _showHeart = false);
+    });
+  }
+
+  Future<void> _toggleDramaLike({bool onlyLike = false}) async {
+    final episode = _currentEpisode;
+    if (episode == null) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      _showMessage(context, 'Log in to like this episode.');
+      return;
+    }
+    final likes = _currentEpisodeLikes;
+    final wasLiked = likes.contains(user.uid);
+    if (onlyLike && wasLiked) return;
+    final episodeId = '${episode['id'] ?? ''}';
+    if (!widget.playlist.isDemo && episodeId.isEmpty) {
+      _showMessage(context, 'This episode is unavailable.');
+      return;
+    }
+    episode['likes'] = wasLiked
+        ? likes.where((uid) => uid != user.uid).toList()
+        : [...likes, user.uid];
+    setState(() {});
+    if (widget.playlist.isDemo) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('playlists')
+          .doc(widget.playlist.id)
+          .collection('episodes')
+          .doc(episodeId)
+          .update({
+            'likes': wasLiked
+                ? FieldValue.arrayRemove([user.uid])
+                : FieldValue.arrayUnion([user.uid]),
+          });
+    } on FirebaseException catch (error) {
+      episode['likes'] = likes;
+      if (mounted) {
+        setState(() {});
+        _showMessage(context, 'Unable to update your like: ${error.message}');
+      }
+    }
+  }
+
+  Future<void> _openEpisodeList() async {
+    final controller = _videoController;
+    final previousIndex = _currentIndex;
+    final episodes = widget.items
+        .where((item) => !item.isAd)
+        .map((item) => item.data!)
+        .toList();
+    await controller?.pause();
+    if (!mounted) return;
+    final selectedId = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xff151515),
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(
+              title: Text(
+                'Episodes',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+            ...episodes.map((episode) {
+              final episodeNumber = episode['episodeNumber'] ?? '';
+              final episodeId = '${episode['id'] ?? ''}';
+              final isCurrent = episodeId == '${_currentEpisode?['id'] ?? ''}';
+              return ListTile(
+                leading: Icon(
+                  isCurrent
+                      ? Icons.play_circle_fill_rounded
+                      : Icons.play_circle_outline_rounded,
+                  color: isCurrent ? const Color(0xfff59e0b) : null,
+                ),
+                title: Text(
+                  'Episode $episodeNumber · ${episode['title'] ?? 'F-D EP.$episodeNumber'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                selected: isCurrent,
+                onTap: () => Navigator.pop(sheetContext, episodeId),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    var shouldResume = true;
+    if (selectedId != null && selectedId != '${_currentEpisode?['id'] ?? ''}') {
+      if (_isLocked) {
+        _showMessage(
+          context,
+          'Finish watching the ad before changing episodes.',
+        );
+      } else {
+        final targetIndex = widget.items.indexWhere(
+          (item) => item.data?['id'] == selectedId,
+        );
+        if (targetIndex >= 0) {
+          _moveTo(targetIndex - _currentIndex);
+          shouldResume = false;
+        }
+      }
+    }
+    if (shouldResume &&
+        _currentIndex == previousIndex &&
+        identical(controller, _videoController) &&
+        controller != null &&
+        controller.value.isInitialized) {
+      await controller.play();
+    }
   }
 
   String? _mediaUrl(_DramaFeedItem item) {
@@ -7868,8 +9461,24 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
   }
 
   Future<void> _loadCurrentItem() async {
-    _videoController?.removeListener(_onVideoChanged);
-    _videoController?.dispose();
+    final previousController = _videoController;
+    if (previousController != null &&
+        _speedBoosted &&
+        previousController.value.isInitialized) {
+      try {
+        await previousController.setPlaybackSpeed(1);
+      } catch (error) {
+        debugPrint('Could not reset Flicks Drama playback speed: $error');
+      }
+    }
+    _edgeSpeedHeld = false;
+    _keyboardSpeedHeld = false;
+    _speedBoosted = false;
+    _heartTimer?.cancel();
+    _controlsHidden = false;
+    _showHeart = false;
+    previousController?.removeListener(_onVideoChanged);
+    previousController?.dispose();
     final item = _currentItem;
     final ad = item.ad;
     final skipAfter = (ad?['skipAfter'] as num?)?.toInt() == 10 ? 10 : 5;
@@ -7902,6 +9511,7 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
       if (!mounted || !identical(controller, _videoController)) return;
       await controller.setLooping(false);
       await controller.play();
+      await _syncPlaybackSpeed();
       _onVideoChanged();
       if (item.isAd && skipAfter <= 0) _setAdSkipAvailable();
     } catch (error) {
@@ -8072,11 +9682,16 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
   }
 
   void _onPageChanged(int index) {
+    if (_isPinching) {
+      if (index != _currentIndex) _episodeController.jumpToPage(_currentIndex);
+      return;
+    }
     if (_isLocked) return;
     setState(() {
       _currentIndex = index;
       _viewCounted = false;
       _mediaError = null;
+      _controlsHidden = false;
     });
     unawaited(_loadCurrentItem());
   }
@@ -8235,18 +9850,24 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
       return const Center(child: CircularProgressIndicator());
     }
     final size = controller.value.size;
-    return GestureDetector(
-      onTap: () =>
-          controller.value.isPlaying ? controller.pause() : controller.play(),
-      child: FittedBox(
-        fit: BoxFit.cover,
-        child: SizedBox(
-          width: size.width,
-          height: size.height,
-          child: VideoPlayer(controller),
-        ),
+    return FittedBox(
+      fit: BoxFit.cover,
+      child: SizedBox(
+        width: size.width,
+        height: size.height,
+        child: VideoPlayer(controller),
       ),
     );
+  }
+
+  void _toggleDramaPlayback() {
+    final controller = _videoController;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      unawaited(controller.pause());
+    } else {
+      unawaited(controller.play());
+    }
   }
 
   @override
@@ -8259,165 +9880,239 @@ class _FlicksDramaEpisodePagerState extends State<_FlicksDramaEpisodePager> {
         ? '${ad['title'] ?? 'Sponsored video'}'
         : '${episode['title'] ?? 'F-D EP.$episodeNumber'}';
     final skipAfter = (ad['skipAfter'] as num?)?.toInt() == 10 ? 10 : 5;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        PageView.builder(
-          controller: _episodeController,
-          scrollDirection: Axis.horizontal,
-          physics: _isLocked
-              ? const NeverScrollableScrollPhysics()
-              : const PageScrollPhysics(),
-          itemCount: widget.items.length,
-          onPageChanged: _onPageChanged,
-          itemBuilder: (context, index) => const SizedBox.expand(),
-        ),
-        ColoredBox(
-          color: Colors.black,
-          child: Center(child: _videoSurface()),
-        ),
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color(0x55000000),
-                Colors.transparent,
-                Color(0xdd000000),
-              ],
-              stops: [0, 0.38, 1],
+    final videoController = _videoController;
+    return Focus(
+      focusNode: _playerFocusNode,
+      onKeyEvent: _handlePlayerKeyEvent,
+      child: _FlicksGestureSurface(
+        onTap: _toggleDramaPlayback,
+        onDoubleTap: _onDoubleTap,
+        onHorizontalSwipe: (direction) {
+          if (_isPinching ||
+              (_pinchSwipeSuppressedUntil?.isAfter(DateTime.now()) ?? false)) {
+            return;
+          }
+          _moveTo(direction);
+        },
+        onPinchOut: _toggleControlsVisibility,
+        onPointerCountChanged: _onPointerCountChanged,
+        onEdgeSpeedChanged: _onEdgeSpeedChanged,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            PageView.builder(
+              controller: _episodeController,
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: widget.items.length,
+              onPageChanged: _onPageChanged,
+              itemBuilder: (context, index) => const SizedBox.expand(),
             ),
-          ),
-        ),
-        if (item.isAd)
-          Positioned(
-            top: 16,
-            left: 16,
-            child: DecoratedBox(
+            ColoredBox(
+              color: Colors.black,
+              child: Center(child: _videoSurface()),
+            ),
+            const DecoratedBox(
               decoration: BoxDecoration(
-                color: Colors.black54,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x55000000),
+                    Colors.transparent,
+                    Color(0xdd000000),
+                  ],
+                  stops: [0, 0.38, 1],
                 ),
-                child: Text('Sponsored • Skip after ${skipAfter}s'),
               ),
             ),
-          ),
-        if (!item.isAd)
-          Positioned(
-            right: 12,
-            bottom: 112,
-            child: Column(
-              children: [
-                IconButton.filledTonal(
-                  tooltip: 'Report episode',
-                  onPressed: _reportEpisode,
-                  icon: const Icon(Icons.flag_outlined),
-                ),
-                const SizedBox(height: 8),
-                IconButton.filledTonal(
-                  tooltip: 'Submit copyright claim',
-                  onPressed: _submitCopyrightClaim,
-                  icon: const Icon(Icons.copyright_rounded),
-                ),
-              ],
-            ),
-          ),
-        Positioned(
-          left: 14,
-          right: item.isAd ? 14 : 72,
-          bottom: 56,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!item.isAd) ...[
-                Text(
-                  widget.playlist.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+            if (item.isAd && !_controlsHidden)
+              Positioned(
+                top: 16,
+                left: 16,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    child: Text('Sponsored • Skip after ${skipAfter}s'),
                   ),
                 ),
-                const SizedBox(height: 3),
-              ],
-              Text(
-                title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+              ),
+            if (!item.isAd && !_controlsHidden)
+              Positioned(
+                right: 12,
+                bottom: 112,
+                child: Column(
+                  children: [
+                    IconButton.filledTonal(
+                      tooltip: _currentUserLikedEpisode
+                          ? 'Unlike episode'
+                          : 'Like episode',
+                      onPressed: _toggleDramaLike,
+                      icon: Icon(
+                        _currentUserLikedEpisode
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        color: _currentUserLikedEpisode
+                            ? const Color(0xffff0050)
+                            : null,
+                      ),
+                    ),
+                    Text(
+                      '$_currentEpisodeLikeCount',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'Report episode',
+                      onPressed: _reportEpisode,
+                      icon: const Icon(Icons.flag_outlined),
+                    ),
+                    const SizedBox(height: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'Submit copyright claim',
+                      onPressed: _submitCopyrightClaim,
+                      icon: const Icon(Icons.copyright_rounded),
+                    ),
+                  ],
                 ),
               ),
-              if (item.isAd && !_adSkipAvailable)
-                Padding(
-                  padding: const EdgeInsets.only(top: 5),
-                  child: Text('Please watch $skipAfter seconds to continue'),
+            if (!_controlsHidden)
+              Positioned(
+                left: 14,
+                right: item.isAd ? 14 : 72,
+                bottom: 56,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!item.isAd) ...[
+                      Text(
+                        widget.playlist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                    ],
+                    Text(
+                      title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (item.isAd && !_adSkipAvailable)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 5),
+                        child: Text(
+                          'Please watch $skipAfter seconds to continue',
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    if (item.isAd)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton(
+                          onPressed: _adSkipAvailable
+                              ? () => _moveTo(1, force: true)
+                              : null,
+                          child: Text(
+                            _adSkipAvailable
+                                ? 'Skip Ad'
+                                : 'Skip in ${_adSkipCountdown}s',
+                          ),
+                        ),
+                      )
+                    else
+                      Text(
+                        'Episode $episodeNumber of ${widget.playlist.episodeCount > 0 ? widget.playlist.episodeCount : widget.items.where((entry) => !entry.isAd).length}',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                  ],
                 ),
-              const SizedBox(height: 8),
-              if (item.isAd)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton(
-                    onPressed: _adSkipAvailable
-                        ? () => _moveTo(1, force: true)
-                        : null,
+              ),
+            if (!_controlsHidden &&
+                videoController != null &&
+                videoController.value.isInitialized)
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 42,
+                child: VideoProgressIndicator(
+                  videoController,
+                  allowScrubbing: !item.isAd,
+                  colors: const VideoProgressColors(
+                    playedColor: Color(0xfff59e0b),
+                    bufferedColor: Colors.white38,
+                    backgroundColor: Colors.white24,
+                  ),
+                ),
+              ),
+            if (!_controlsHidden)
+              Positioned(
+                left: 12,
+                bottom: 8,
+                child: IconButton(
+                  tooltip: 'Pause or play',
+                  onPressed: _toggleDramaPlayback,
+                  icon: Icon(
+                    _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  ),
+                ),
+              ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton.filledTonal(
+                tooltip: 'Episodes',
+                onPressed: _openEpisodeList,
+                icon: const Icon(Icons.format_list_bulleted_rounded),
+              ),
+            ),
+            if (_showHeart)
+              const Center(
+                child: Icon(
+                  Icons.favorite_rounded,
+                  color: Color(0xffff0050),
+                  size: 96,
+                ),
+              ),
+            if (_speedBoosted)
+              Center(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: .72),
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 18, vertical: 10),
                     child: Text(
-                      _adSkipAvailable
-                          ? 'Skip Ad'
-                          : 'Skip in ${_adSkipCountdown}s',
+                      '2×',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                )
-              else
-                Text(
-                  'Episode $episodeNumber of ${widget.playlist.episodeCount > 0 ? widget.playlist.episodeCount : widget.items.where((entry) => !entry.isAd).length}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
                 ),
-            ],
-          ),
-        ),
-        if (_videoController case final controller?
-            when controller.value.isInitialized)
-          Positioned(
-            left: 10,
-            right: 10,
-            bottom: 42,
-            child: VideoProgressIndicator(
-              controller,
-              allowScrubbing: !item.isAd,
-              colors: const VideoProgressColors(
-                playedColor: Color(0xfff59e0b),
-                bufferedColor: Colors.white38,
-                backgroundColor: Colors.white24,
               ),
-            ),
-          ),
-        Positioned(
-          left: 12,
-          bottom: 8,
-          child: IconButton(
-            tooltip: 'Pause or play',
-            onPressed: () {
-              final controller = _videoController;
-              if (controller == null || !controller.value.isInitialized) return;
-              controller.value.isPlaying
-                  ? controller.pause()
-                  : controller.play();
-            },
-            icon: Icon(
-              _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            ),
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -8484,8 +10179,11 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
   );
   XFile? _dramaCoverImage;
   Uint8List? _dramaCoverBytes;
-  String _category = 'Entertainment';
+  String _category = 'Others';
   String _contentType = 'blog';
+  String _linkedDramaSeriesId = '';
+  late Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>>
+  _ownedDramaSeriesFuture;
   List<Uint8List> _imagePreviewBytes = <Uint8List>[];
   bool _uploading = false;
 
@@ -8521,6 +10219,72 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
   static const int _videoDescriptionLimit = 1000;
   static const int _blogImageMaxCount = 5;
   static const int _maxCompressedImageBytes = 100 * 1024;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownedDramaSeriesFuture = _loadOwnedDramaSeries();
+    _loadCreatorDefaultCategory();
+  }
+
+  Future<void> _loadCreatorDefaultCategory() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final saved = snapshot.data()?['defaultContentCategory'];
+      const categories = {
+        'Entertainment',
+        'Music',
+        'Vlogs',
+        'Gaming',
+        'Education',
+        'Sports',
+        'News & Politics',
+        'Science & Technology',
+        'Comedy',
+        'Travel & Events',
+        'Fashion & Beauty',
+        'Food',
+        'Devotional',
+        'Gym & Fitness',
+        'Health',
+        'Podcasts',
+        'Others',
+      };
+      if (!mounted) return;
+      setState(() {
+        _category = saved is String && categories.contains(saved)
+            ? saved
+            : 'Others';
+      });
+    } on FirebaseException catch (error) {
+      debugPrint('Could not load creator default category: ${error.message}');
+    }
+  }
+
+  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>>
+  _loadOwnedDramaSeries() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return const [];
+    final snapshot = await FirebaseFirestore.instance
+        .collection('playlists')
+        .where('authorUid', isEqualTo: user.uid)
+        .get();
+    return snapshot.docs.where((document) {
+      final data = document.data();
+      return (data['type'] == 'flicks-drama' ||
+              data['type'] == 'flicks-drama-building' ||
+              data['category'] == 'Flicks Drama') &&
+          data['visibility'] == 'public' &&
+          (data['status'] == null ||
+              data['status'] == 'published' ||
+              data['status'] == 'building');
+    }).toList();
+  }
 
   Future<double> _maxVideoUploadSizeMb() async {
     final setting = _contentType == 'flick'
@@ -8669,6 +10433,189 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
     if (duration <= 0) return false;
     final selectedLength = (_trimEnd - _trimStart).clamp(0.0, duration);
     return selectedLength <= 60;
+  }
+
+  List<String> _buildSearchKeywords(Iterable<Object?> values) {
+    final keywords = <String>{};
+    for (final value in values) {
+      final tokens = '$value'
+          .toLowerCase()
+          .split(RegExp(r'[^a-z0-9_]+'))
+          .where((token) => token.length >= 2);
+      for (final token in tokens) {
+        final maxLength = token.length.clamp(2, 32);
+        for (var length = 2; length <= maxLength; length++) {
+          final prefix = token.substring(0, length);
+          keywords.add(prefix);
+          if (length == maxLength) {
+            for (var index = 0; index < prefix.length; index++) {
+              keywords.add(
+                '${prefix.substring(0, index)}${prefix.substring(index + 1)}',
+              );
+            }
+          }
+          if (keywords.length >= 512) {
+            return keywords.take(512).toList();
+          }
+        }
+      }
+    }
+    return keywords.toList();
+  }
+
+  Future<void> _linkFlickToDrama({
+    required DocumentReference<Map<String, dynamic>> blogRef,
+    required Map<String, dynamic> blogData,
+    required User user,
+  }) async {
+    final firestore = FirebaseFirestore.instance;
+    final isNewSeries = _linkedDramaSeriesId == 'create-new';
+    final playlistRef = isNewSeries
+        ? firestore.collection('playlists').doc()
+        : firestore.collection('playlists').doc(_linkedDramaSeriesId);
+    String coverUrl = '';
+    if (isNewSeries) {
+      final cover = _dramaCoverImage;
+      final coverBytes = _dramaCoverBytes;
+      if (cover == null || coverBytes == null) {
+        throw StateError('Choose a 9:16 series cover.');
+      }
+      final safeName = cover.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+      final coverRef = FirebaseStorage.instance.ref(
+        'user_images/${user.uid}/drama_cover_${DateTime.now().millisecondsSinceEpoch}_$safeName',
+      );
+      await coverRef.putData(
+        coverBytes,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
+      coverUrl = await coverRef.getDownloadURL();
+    }
+
+    final episodeRef = playlistRef.collection('episodes').doc();
+    await firestore.runTransaction((transaction) async {
+      Map<String, dynamic> playlist;
+      var existingCount = 0;
+      if (isNewSeries) {
+        final name = _dramaPlaylistTitleController.text.trim();
+        if (name.isEmpty) throw StateError('Drama / Series Name is required.');
+        playlist = {
+          'authorUid': user.uid,
+          'authorName': blogData['author'],
+          'authorPhoto': blogData['authorPhoto'] ?? '',
+          'name': name,
+          'description': _dramaPlaylistDescriptionController.text.trim(),
+          'coverImage': coverUrl,
+          'contentCategory': blogData['category'],
+          'visibility': 'public',
+          'createdAt': blogData['date'],
+          'items': <String>[],
+          'flicksDramaViews': 0,
+          'flicksDramaAdViews': 0,
+          'flicksDramaAdRevenue': 0,
+        };
+      } else {
+        final playlistSnapshot = await transaction.get(playlistRef);
+        if (!playlistSnapshot.exists) {
+          throw StateError('This series no longer exists. Reload and retry.');
+        }
+        playlist = playlistSnapshot.data()!;
+        final isDramaSeries =
+            playlist['type'] == 'flicks-drama' ||
+            playlist['type'] == 'flicks-drama-building' ||
+            playlist['category'] == 'Flicks Drama' ||
+            playlist['category'] == 'Flicks Drama Building';
+        if (playlist['authorUid'] != user.uid ||
+            playlist['visibility'] != 'public' ||
+            !isDramaSeries ||
+            (playlist['status'] != null &&
+                playlist['status'] != 'published' &&
+                playlist['status'] != 'building')) {
+          throw StateError(
+            'You can only add episodes to your own active series.',
+          );
+        }
+        existingCount = (playlist['episodeCount'] as num?)?.toInt() ?? 0;
+      }
+
+      final episodeNumber = existingCount + 1;
+      final qualified = playlist['status'] == 'published' || episodeNumber >= 5;
+      final seriesName = '${playlist['name'] ?? 'Flicks Drama'}';
+      final searchKeywords = _buildSearchKeywords([
+        seriesName,
+        playlist['description'],
+        blogData['title'],
+        blogData['category'],
+      ]);
+      final episodeData = <String, dynamic>{
+        'id': episodeRef.id,
+        'playlistId': playlistRef.id,
+        'dramaId': playlistRef.id,
+        'blogId': blogRef.id,
+        'flickId': blogRef.id,
+        'episodeNumber': episodeNumber,
+        'title': blogData['title'],
+        'titleLower': blogData['titleLower'],
+        'searchKeywords': _buildSearchKeywords([
+          blogData['title'],
+          blogData['category'],
+        ]),
+        'category': 'Flicks Drama',
+        'contentCategory': blogData['category'],
+        'type': 'flicks-drama',
+        'isDramaEpisode': true,
+        'video': blogData['video'],
+        'duration': blogData['duration'],
+        'startTime': blogData['flickStartTime'],
+        'endTime': blogData['flickEndTime'],
+        'authorUid': user.uid,
+        'authorName': blogData['author'],
+        'createdAt': blogData['date'],
+      };
+      final linkedBlog = <String, dynamic>{
+        ...blogData,
+        'dramaId': playlistRef.id,
+        'dramaPlaylistId': playlistRef.id,
+        'dramaEpisodeId': episodeRef.id,
+        'dramaName': seriesName,
+        'episodeNumber': episodeNumber,
+        'isDramaEpisode': true,
+        'searchKeywords': searchKeywords,
+      };
+
+      if (isNewSeries) {
+        transaction.set(playlistRef, {
+          ...playlist,
+          'type': qualified ? 'flicks-drama' : 'flicks-drama-building',
+          'category': qualified ? 'Flicks Drama' : 'Flicks Drama Building',
+          'status': qualified ? 'published' : 'building',
+          'episodeCount': episodeNumber,
+          'firstEpisodeId': episodeRef.id,
+          'firstEpisodeTitle': blogData['title'],
+          'lastEpisodeAddedAt': blogData['date'],
+          'searchKeywords': searchKeywords,
+          if (qualified) 'qualifiedAt': blogData['date'],
+        });
+      } else {
+        transaction.update(playlistRef, {
+          'episodeCount': episodeNumber,
+          'firstEpisodeId': existingCount == 0
+              ? episodeRef.id
+              : playlist['firstEpisodeId'] ?? episodeRef.id,
+          'firstEpisodeTitle': existingCount == 0
+              ? blogData['title']
+              : playlist['firstEpisodeTitle'] ?? blogData['title'],
+          'lastEpisodeAddedAt': blogData['date'],
+          'searchKeywords': searchKeywords,
+          'type': qualified ? 'flicks-drama' : 'flicks-drama-building',
+          'category': qualified ? 'Flicks Drama' : 'Flicks Drama Building',
+          'status': qualified ? 'published' : 'building',
+          if (qualified && playlist['status'] != 'published')
+            'qualifiedAt': blogData['date'],
+        });
+      }
+      transaction.set(episodeRef, episodeData);
+      transaction.set(blogRef, linkedBlog);
+    });
   }
 
   Future<void> _pickDramaCover() async {
@@ -8992,6 +10939,19 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
       return;
     }
 
+    if (_contentType == 'flick' &&
+        _linkedDramaSeriesId == 'create-new' &&
+        (_dramaPlaylistTitleController.text.trim().isEmpty ||
+            _dramaCoverImage == null ||
+            _dramaCoverBytes == null)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add a series name and 9:16 cover image first'),
+        ),
+      );
+      return;
+    }
+
     if (_contentType != 'blog' && _selectedVideo != null) {
       final maxSizeMb = await _maxVideoUploadSizeMb();
       final selectedSize = await _selectedVideo!.length();
@@ -9086,9 +11046,14 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
                       : 'Untitled video'))
           : titleText;
 
-      final payload = {
+      final payload = <String, dynamic>{
         'title': finalTitle,
         'titleLower': finalTitle.toLowerCase(),
+        'searchKeywords': _buildSearchKeywords([
+          finalTitle,
+          _category,
+          descriptionText,
+        ]),
         'category': _category,
         'author':
             authorData['name'] ??
@@ -9115,7 +11080,16 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
         'flickEndTime': _contentType == 'flick' ? _trimEnd : null,
       };
 
-      await FirebaseFirestore.instance.collection('blogs').add(payload);
+      final blogRef = FirebaseFirestore.instance.collection('blogs').doc();
+      if (_contentType == 'flick' && _linkedDramaSeriesId.isNotEmpty) {
+        await _linkFlickToDrama(
+          blogRef: blogRef,
+          blogData: payload,
+          user: currentUser,
+        );
+      } else {
+        await blogRef.set(payload);
+      }
 
       widget.onPublished?.call();
 
@@ -9135,6 +11109,107 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
       if (mounted) setState(() => _uploading = false);
     }
   }
+
+  Widget _buildFlickDramaLinkFields() =>
+      FutureBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
+        future: _ownedDramaSeriesFuture,
+        builder: (context, snapshot) {
+          final series = snapshot.data ?? const [];
+          final selectedSeries = series
+              .where((item) => item.id == _linkedDramaSeriesId)
+              .toList();
+          final selectedEpisodeCount = selectedSeries.isEmpty
+              ? 0
+              : (selectedSeries.first.data()['episodeCount'] as num?)
+                        ?.toInt() ??
+                    0;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: _linkedDramaSeriesId,
+                decoration: const InputDecoration(
+                  labelText: 'Link to Series / Flick-Drama',
+                ),
+                items: [
+                  const DropdownMenuItem(
+                    value: '',
+                    child: Text('Standalone Flick'),
+                  ),
+                  const DropdownMenuItem(
+                    value: 'create-new',
+                    child: Text('Create New Drama'),
+                  ),
+                  ...series.map((document) {
+                    final data = document.data();
+                    final count = (data['episodeCount'] as num?)?.toInt() ?? 0;
+                    final state = data['status'] == 'published'
+                        ? 'Published'
+                        : 'Building';
+                    return DropdownMenuItem(
+                      value: document.id,
+                      child: Text(
+                        '${data['name'] ?? 'Untitled series'} · $count episodes · $state',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  }),
+                ],
+                onChanged: _uploading
+                    ? null
+                    : (value) =>
+                          setState(() => _linkedDramaSeriesId = value ?? ''),
+              ),
+              if (_linkedDramaSeriesId.isNotEmpty &&
+                  _linkedDramaSeriesId != 'create-new')
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'The next upload will be Part ${selectedEpisodeCount + 1}.',
+                    style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                  ),
+                ),
+              if (_linkedDramaSeriesId == 'create-new') ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _dramaPlaylistTitleController,
+                  maxLength: 100,
+                  decoration: const InputDecoration(
+                    labelText: 'Drama / Series Name *',
+                  ),
+                ),
+                TextField(
+                  controller: _dramaPlaylistDescriptionController,
+                  maxLength: 10000,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Series Description (optional)',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _uploading ? null : _pickDramaCover,
+                  icon: const Icon(Icons.image_outlined),
+                  label: Text(
+                    _dramaCoverImage?.name ?? 'Choose 9:16 series cover *',
+                  ),
+                ),
+                Text(
+                  _dramaCoverImage == null
+                      ? 'Series will remain Building until it reaches 5 parts.'
+                      : 'Cover selected. Series will remain Building until it reaches 5 parts.',
+                  style: TextStyle(color: Colors.grey[400], fontSize: 12),
+                ),
+              ],
+              if (snapshot.hasError)
+                Text(
+                  'Could not load your series: ${snapshot.error}',
+                  style: const TextStyle(color: Colors.redAccent),
+                ),
+            ],
+          );
+        },
+      );
 
   Widget _buildDramaPlaylistForm() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -9702,6 +11777,10 @@ class _ViyouCreatePageState extends State<ViyouCreatePage> {
                         ),
                       ),
                     ),
+                    if (_contentType == 'flick') ...[
+                      const SizedBox(height: 14),
+                      _buildFlickDramaLinkFields(),
+                    ],
                     const SizedBox(height: 14),
                     TextField(
                       controller: _descriptionController,
@@ -10488,18 +12567,15 @@ class _ViyouPublicProfilePageState extends State<ViyouPublicProfilePage> {
   }
 
   Future<void> _markStoryAsSeen(String storyId) async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null || storyId.isEmpty) return;
     try {
-      final ref = FirebaseFirestore.instance.collection('stories').doc(storyId);
-      final snapshot = await ref.get();
-      final seenBy = snapshot.data()?['seenBy'] as List? ?? const <dynamic>[];
-      if (seenBy.contains(uid)) return;
-      await ref.update({
-        'seenBy': FieldValue.arrayUnion([uid]),
-      });
-    } catch (_) {
-      // ignore Firestore write issues
+      await _recordStoryView(storyId);
+    } catch (error) {
+      debugPrint('Could not record story view: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update story view')),
+        );
+      }
     }
   }
 
@@ -10518,24 +12594,35 @@ class _ViyouPublicProfilePageState extends State<ViyouPublicProfilePage> {
         return false;
       }
     }
-    final snapshot = await FirebaseFirestore.instance
-        .collection('stories')
-        .where('authorUid', isEqualTo: userId)
-        .orderBy('timestamp', descending: true)
-        .limit(10)
-        .get();
-
     final now = DateTime.now();
-    for (final doc in snapshot.docs) {
-      final data = doc.data();
-      final timestampValue = data['timestamp'];
-      DateTime? timestamp;
-      if (timestampValue is Timestamp) {
-        timestamp = timestampValue.toDate();
-      } else if (timestampValue is String) {
-        timestamp = DateTime.tryParse(timestampValue);
-      }
-      if (timestamp != null && now.difference(timestamp).inHours <= 24) {
+    final cutoff = now.subtract(const Duration(hours: 24));
+    final stories = FirebaseFirestore.instance.collection('stories');
+    final snapshots = await Future.wait([
+      stories
+          .where('authorUid', isEqualTo: userId)
+          .where('timestamp', isGreaterThan: Timestamp.fromDate(cutoff))
+          .orderBy('timestamp', descending: true)
+          .limit(10)
+          .get(),
+      stories
+          .where(
+            'timestamp',
+            isGreaterThanOrEqualTo: cutoff.toUtc().toIso8601String(),
+          )
+          .where('authorUid', isEqualTo: userId)
+          .orderBy('timestamp', descending: true)
+          .limit(10)
+          .get(),
+    ]);
+
+    for (final snapshot in snapshots) {
+      if (snapshot.docs.any((doc) {
+        final timestampValue = doc.data()['timestamp'];
+        final timestamp = timestampValue is Timestamp
+            ? timestampValue.toDate()
+            : DateTime.tryParse('$timestampValue');
+        return timestamp != null && now.difference(timestamp).inHours <= 24;
+      })) {
         return true;
       }
     }
@@ -10548,15 +12635,6 @@ class _ViyouPublicProfilePageState extends State<ViyouPublicProfilePage> {
     int startIndex = 0,
   }) async {
     if (stories.isEmpty) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid != null) {
-      for (final story in stories) {
-        final storyId = '${story['id'] ?? ''}';
-        if (storyId.isNotEmpty && story['authorUid'] != uid) {
-          unawaited(_markStoryAsSeen(storyId));
-        }
-      }
-    }
     await showDialog(
       context: context,
       barrierDismissible: true,
@@ -10564,8 +12642,10 @@ class _ViyouPublicProfilePageState extends State<ViyouPublicProfilePage> {
         authorUid: authorUid,
         stories: stories,
         initialIndex: startIndex,
+        onStoryShown: (storyId) => unawaited(_markStoryAsSeen(storyId)),
       ),
     );
+    if (mounted) setState(() {});
   }
 
   @override
@@ -12564,6 +14644,8 @@ class ViyouStudioDashboardPage extends StatefulWidget {
 class _ViyouStudioDashboardPageState extends State<ViyouStudioDashboardPage> {
   int _section = 0;
   String _contentFilter = 'all';
+  String _defaultContentCategory = 'Others';
+  bool _savingDefaultCategory = false;
   late Future<Map<String, dynamic>> _dashboardFuture;
   static const List<String> _promoCategories = [
     'Entertainment',
@@ -12582,6 +14664,7 @@ class _ViyouStudioDashboardPageState extends State<ViyouStudioDashboardPage> {
     'Gym & Fitness',
     'Health',
     'Podcasts',
+    'Others',
   ];
 
   @override
@@ -12624,6 +14707,10 @@ class _ViyouStudioDashboardPageState extends State<ViyouStudioDashboardPage> {
         results[4] as QuerySnapshot<Map<String, dynamic>>;
     final dramaPlaylists = results[5] as QuerySnapshot<Map<String, dynamic>>;
     final profileData = profile.data() ?? const <String, dynamic>{};
+    final savedCategory = profileData['defaultContentCategory'];
+    _defaultContentCategory = _promoCategories.contains(savedCategory)
+        ? savedCategory as String
+        : 'Others';
     final creatorPosts = posts.docs
         .where((post) => post.data()['status'] != 'draft')
         .toList();
@@ -12691,6 +14778,31 @@ class _ViyouStudioDashboardPageState extends State<ViyouStudioDashboardPage> {
       'promotions': promotionsSettings.data() ?? const <String, dynamic>{},
       'activePromotions': activePromotions,
     };
+  }
+
+  Future<void> _saveDefaultContentCategory() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw StateError('Sign in to update your default content category.');
+    }
+    setState(() => _savingDefaultCategory = true);
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
+        'defaultContentCategory': _defaultContentCategory,
+      }, SetOptions(merge: true));
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Default category saved.')));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save default category: $error')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingDefaultCategory = false);
+    }
   }
 
   Future<List<String>> _compressGalleryImages(List<XFile> files) async {
@@ -13907,6 +16019,49 @@ class _ViyouStudioDashboardPageState extends State<ViyouStudioDashboardPage> {
   ) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
+      _studioSectionCard(
+        title: 'Default content category',
+        content: Row(
+          children: [
+            Expanded(
+              child: DropdownButtonFormField<String>(
+                initialValue: _defaultContentCategory,
+                decoration: const InputDecoration(
+                  labelText: 'Category for new content',
+                ),
+                items: _promoCategories
+                    .map(
+                      (category) => DropdownMenuItem(
+                        value: category,
+                        child: Text(category),
+                      ),
+                    )
+                    .toList(),
+                onChanged: _savingDefaultCategory
+                    ? null
+                    : (category) {
+                        if (category != null) {
+                          setState(() => _defaultContentCategory = category);
+                        }
+                      },
+              ),
+            ),
+            const SizedBox(width: 12),
+            FilledButton(
+              onPressed: _savingDefaultCategory
+                  ? null
+                  : _saveDefaultContentCategory,
+              child: _savingDefaultCategory
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Save'),
+            ),
+          ],
+        ),
+      ),
       Wrap(
         spacing: 10,
         runSpacing: 10,
@@ -14397,465 +16552,6 @@ class _ViyouStudioDashboardPageState extends State<ViyouStudioDashboardPage> {
           ],
         ),
       );
-}
-
-class ViyouAdminPage extends StatefulWidget {
-  const ViyouAdminPage({super.key});
-
-  @override
-  State<ViyouAdminPage> createState() => _ViyouAdminPageState();
-}
-
-class _ViyouAdminPageState extends State<ViyouAdminPage> {
-  final _tier4 = TextEditingController();
-  final _tier3 = TextEditingController();
-  final _tier2 = TextEditingController();
-  final _prerollRate = TextEditingController();
-  final _blogAdRate = TextEditingController();
-  final _dramaSkip5Rate = TextEditingController();
-  final _dramaSkip10Rate = TextEditingController();
-  final _promoUpiId = TextEditingController();
-  final _promoQrCodeUrl = TextEditingController();
-  bool _allowed = false;
-  bool _loading = true;
-  bool _showAds = true;
-  bool _enableInFeedAds = true;
-  bool _enablePreRollAds = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadAdmin();
-  }
-
-  @override
-  void dispose() {
-    _tier4.dispose();
-    _tier3.dispose();
-    _tier2.dispose();
-    _prerollRate.dispose();
-    _blogAdRate.dispose();
-    _dramaSkip5Rate.dispose();
-    _dramaSkip10Rate.dispose();
-    _promoUpiId.dispose();
-    _promoQrCodeUrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadAdmin() async {
-    final user = FirebaseAuth.instance.currentUser;
-    if (user != null) {
-      final profile = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .get();
-      _allowed =
-          profile.data()?['isAdmin'] == true ||
-          profile.data()?['adminPermissions']?['isSuperAdmin'] == true;
-      final settings = await FirebaseFirestore.instance
-          .collection('settings')
-          .doc('promotions')
-          .get();
-      final pricing = Map<String, dynamic>.from(
-        settings.data()?['pricing'] ?? const {},
-      );
-      _tier4.text = '${pricing['tier4'] ?? 50}';
-      _tier3.text = '${pricing['tier3'] ?? 70}';
-      _tier2.text = '${pricing['tier2'] ?? 80}';
-      _prerollRate.text = '${settings.data()?['prerollRate'] ?? 200}';
-      _blogAdRate.text = '${settings.data()?['blogAdRate'] ?? 150}';
-      _dramaSkip5Rate.text =
-          '${settings.data()?['flicksDramaSkip5Rate'] ?? 300}';
-      _dramaSkip10Rate.text =
-          '${settings.data()?['flicksDramaSkip10Rate'] ?? 400}';
-      _promoUpiId.text =
-          '${settings.data()?['upiId'] ?? 'himanshusainiaggarwal@okaxis'}';
-      _promoQrCodeUrl.text = '${settings.data()?['qrCodeUrl'] ?? ''}';
-      final ads = await FirebaseFirestore.instance
-          .collection('settings')
-          .doc('ads')
-          .get();
-      _showAds = ads.data()?['showAds'] ?? true;
-      _enableInFeedAds = ads.data()?['enableInFeedAds'] ?? true;
-      _enablePreRollAds = ads.data()?['enablePreRollAds'] ?? true;
-    }
-    if (mounted) setState(() => _loading = false);
-  }
-
-  Future<void> _savePricing() async {
-    final dramaSkip5Rate = int.tryParse(_dramaSkip5Rate.text);
-    final dramaSkip10Rate = int.tryParse(_dramaSkip10Rate.text);
-    if (dramaSkip5Rate == null ||
-        dramaSkip5Rate < 1 ||
-        dramaSkip10Rate == null ||
-        dramaSkip10Rate < 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter valid positive Flicks Drama ad rates'),
-        ),
-      );
-      return;
-    }
-    await FirebaseFirestore.instance
-        .collection('settings')
-        .doc('promotions')
-        .set({
-          'pricing': {
-            'tier4': int.tryParse(_tier4.text) ?? 50,
-            'tier3': int.tryParse(_tier3.text) ?? 70,
-            'tier2': int.tryParse(_tier2.text) ?? 80,
-          },
-          'prerollRate': int.tryParse(_prerollRate.text) ?? 200,
-          'blogAdRate': int.tryParse(_blogAdRate.text) ?? 150,
-          'flicksDramaSkip5Rate': dramaSkip5Rate,
-          'flicksDramaSkip10Rate': dramaSkip10Rate,
-          'upiId': _promoUpiId.text.trim(),
-          'qrCodeUrl': _promoQrCodeUrl.text.trim(),
-        }, SetOptions(merge: true));
-    await FirebaseFirestore.instance.collection('settings').doc('ads').set({
-      'showAds': _showAds,
-      'enableInFeedAds': _enableInFeedAds,
-      'enablePreRollAds': _enablePreRollAds,
-    }, SetOptions(merge: true));
-    if (mounted)
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pricing synced to website and app')),
-      );
-  }
-
-  Future<bool> _confirmAdminAction(String message) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Confirm action'),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Continue'),
-            ),
-          ],
-        ),
-      ) ??
-      false;
-
-  Future<void> _dismissCopyrightClaim(
-    DocumentReference<Map<String, dynamic>> claimRef,
-  ) async {
-    if (!await _confirmAdminAction('Dismiss this copyright claim?')) return;
-    try {
-      await claimRef.delete();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Copyright claim dismissed')),
-        );
-      }
-    } on FirebaseException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not dismiss claim: ${error.message}')),
-        );
-      }
-    }
-  }
-
-  Future<void> _deleteClaimedContent(
-    QueryDocumentSnapshot<Map<String, dynamic>> claimDoc,
-  ) async {
-    final claim = claimDoc.data();
-    final playlistId = '${claim['playlistId'] ?? ''}';
-    final episodeId = '${claim['episodeId'] ?? claim['contentId'] ?? ''}';
-    final blogId = '${claim['blogId'] ?? ''}';
-    final isDramaClaim = playlistId.isNotEmpty && episodeId.isNotEmpty;
-    final contentId = isDramaClaim ? episodeId : blogId;
-    if (contentId.isEmpty) return;
-    final contentLabel = isDramaClaim ? 'Flicks Drama episode' : 'content';
-    if (!await _confirmAdminAction(
-      'Permanently delete this $contentLabel and its copyright claim?',
-    )) {
-      return;
-    }
-    try {
-      final batch = FirebaseFirestore.instance.batch();
-      if (isDramaClaim) {
-        batch.delete(
-          FirebaseFirestore.instance
-              .collection('playlists')
-              .doc(playlistId)
-              .collection('episodes')
-              .doc(episodeId),
-        );
-      } else {
-        batch.delete(
-          FirebaseFirestore.instance.collection('blogs').doc(blogId),
-        );
-      }
-      batch.delete(claimDoc.reference);
-      await batch.commit();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$contentLabel and claim deleted')),
-        );
-      }
-    } on FirebaseException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not delete content: ${error.message}')),
-        );
-      }
-    }
-  }
-
-  Widget _copyrightClaimsSection() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const SizedBox(height: 24),
-      const Text(
-        'Copyright claims',
-        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-      ),
-      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-        stream: FirebaseFirestore.instance
-            .collection('copyright_claims')
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('Could not load copyright claims: ${snapshot.error}'),
-            );
-          }
-          if (!snapshot.hasData) {
-            return const Padding(
-              padding: EdgeInsets.all(16),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          final claims = snapshot.data!.docs;
-          if (claims.isEmpty) return const Text('No active copyright claims');
-          return Column(
-            children: claims.map((claimDoc) {
-              final claim = claimDoc.data();
-              final playlistId = '${claim['playlistId'] ?? ''}';
-              final episodeId =
-                  '${claim['episodeId'] ?? claim['contentId'] ?? ''}';
-              final isDramaClaim =
-                  claim['contentType'] == 'flicks-drama' ||
-                  playlistId.isNotEmpty;
-              final canDeleteContent =
-                  (playlistId.isNotEmpty && episodeId.isNotEmpty) ||
-                  claim['blogId'] != null;
-              final contentId =
-                  '${claim['episodeId'] ?? claim['contentId'] ?? claim['blogId'] ?? 'Unavailable'}';
-              final contentLabel = isDramaClaim
-                  ? 'Flicks Drama'
-                  : 'Long video / content';
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '$contentLabel • $contentId',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      if (playlistId.isNotEmpty) Text('Playlist: $playlistId'),
-                      Text('Reason: ${claim['reason'] ?? 'Not provided'}'),
-                      Text('Claimed by: ${claim['claimerUid'] ?? 'Unknown'}'),
-                      if (claim['date'] != null) Text('Date: ${claim['date']}'),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          if (canDeleteContent)
-                            OutlinedButton.icon(
-                              onPressed: () => _deleteClaimedContent(claimDoc),
-                              icon: const Icon(Icons.delete_outline),
-                              label: const Text('Delete content & claim'),
-                            ),
-                          TextButton.icon(
-                            onPressed: () =>
-                                _dismissCopyrightClaim(claimDoc.reference),
-                            icon: const Icon(Icons.close),
-                            label: const Text('Dismiss claim'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
-          );
-        },
-      ),
-    ],
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    if (_loading)
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    if (!_allowed)
-      return const Scaffold(body: Center(child: Text('Admin access denied')));
-    return Scaffold(
-      appBar: AppBar(title: const Text('Viyou Admin Panel')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const Text(
-            'Promotion pricing',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-          ),
-          TextField(
-            controller: _tier4,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Tier 4 price'),
-          ),
-          TextField(
-            controller: _tier3,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Tier 3 price'),
-          ),
-          TextField(
-            controller: _tier2,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Tier 2 price'),
-          ),
-          TextField(
-            controller: _prerollRate,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'Pre-roll rate'),
-          ),
-          TextField(
-            controller: _blogAdRate,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'In-blog ad rate'),
-          ),
-          TextField(
-            controller: _dramaSkip5Rate,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Flicks Drama rate (skip after 5 seconds)',
-            ),
-          ),
-          TextField(
-            controller: _dramaSkip10Rate,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Flicks Drama rate (skip after 10 seconds)',
-            ),
-          ),
-          TextField(
-            controller: _promoUpiId,
-            decoration: const InputDecoration(
-              labelText: 'UPI ID for brand promotions',
-            ),
-          ),
-          TextField(
-            controller: _promoQrCodeUrl,
-            decoration: const InputDecoration(
-              labelText: 'QR code URL for brand promotions',
-            ),
-          ),
-          SwitchListTile(
-            title: const Text('Show ads'),
-            value: _showAds,
-            onChanged: (value) => setState(() => _showAds = value),
-          ),
-          SwitchListTile(
-            title: const Text('Enable in-feed ads'),
-            value: _enableInFeedAds,
-            onChanged: (value) => setState(() => _enableInFeedAds = value),
-          ),
-          SwitchListTile(
-            title: const Text('Enable pre-roll ads'),
-            value: _enablePreRollAds,
-            onChanged: (value) => setState(() => _enablePreRollAds = value),
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _savePricing,
-            child: const Text('Save pricing'),
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'Pending promotions',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-          ),
-          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance
-                .collection('promotions')
-                .where('status', isEqualTo: 'pending')
-                .snapshots(),
-            builder: (context, snapshot) {
-              final docs = snapshot.data?.docs ?? [];
-              if (docs.isEmpty)
-                return const Padding(
-                  padding: EdgeInsets.all(20),
-                  child: Text('No pending requests'),
-                );
-              return Column(
-                children: docs.map((doc) {
-                  final data = doc.data();
-                  final type = '${data['type'] ?? 'external'}';
-                  final typeLabel = switch (type) {
-                    'flicks_drama_ad' => 'Flicks Drama ad',
-                    'preroll' => 'Pre-roll ad',
-                    'blog_ad' => 'Blog ad',
-                    _ => 'In-feed ad',
-                  };
-                  return ListTile(
-                    title: Text('${data['title'] ?? typeLabel}'),
-                    subtitle: Text(
-                      type == 'flicks_drama_ad'
-                          ? '$typeLabel • Skip after ${data['skipAfter'] ?? 5}s • ₹${data['price'] ?? 0}'
-                          : '$typeLabel • ₹${data['price'] ?? 0} • Every ${data['frequency'] ?? 4} posts',
-                    ),
-                    trailing: FilledButton(
-                      onPressed: () async {
-                        await doc.reference.update({
-                          'status': 'approved',
-                          'approvedAt': DateTime.now().toIso8601String(),
-                        });
-                        final blogId = data['blogId'];
-                        if (blogId is String && blogId.isNotEmpty) {
-                          await FirebaseFirestore.instance
-                              .collection('blogs')
-                              .doc(blogId)
-                              .set({
-                                'isPromoted': true,
-                                'promoFrequency':
-                                    (data['frequency'] as num?)?.toInt() ?? 4,
-                                'promoExpiry': DateTime.now()
-                                    .add(
-                                      Duration(
-                                        hours:
-                                            (data['hours'] as num?)?.toInt() ??
-                                            24,
-                                      ),
-                                    )
-                                    .toIso8601String(),
-                              }, SetOptions(merge: true));
-                        }
-                      },
-                      child: const Text('Approve'),
-                    ),
-                  );
-                }).toList(),
-              );
-            },
-          ),
-          _copyrightClaimsSection(),
-        ],
-      ),
-    );
-  }
 }
 
 class _PublicPostTile extends StatelessWidget {
@@ -15410,95 +17106,626 @@ class _BlogCommentsState extends State<BlogComments> {
   }
 }
 
+Future<void> _recordStoryView(String storyId) async {
+  final uid = FirebaseAuth.instance.currentUser?.uid;
+  if (uid == null || storyId.isEmpty) return;
+  final reference = FirebaseFirestore.instance
+      .collection('stories')
+      .doc(storyId);
+  await FirebaseFirestore.instance.runTransaction((transaction) async {
+    final snapshot = await transaction.get(reference);
+    final data = snapshot.data();
+    if (!snapshot.exists || data == null || data['authorUid'] == uid) return;
+    transaction.update(reference, {
+      'seenBy': FieldValue.arrayUnion([uid]),
+      'viewers': FieldValue.arrayUnion([uid]),
+      'viewedByUids': FieldValue.arrayUnion([uid]),
+    });
+  });
+}
+
+int _storyViewerCount(Map<String, dynamic> story) {
+  final uids = <String>{};
+  final viewers = story['viewers'];
+  if (viewers is List) {
+    for (final entry in viewers) {
+      final uid = entry is String
+          ? entry
+          : entry is Map
+          ? '${entry['uid'] ?? ''}'
+          : '';
+      if (uid.isNotEmpty) uids.add(uid);
+    }
+  }
+  for (final field in ['viewedByUids', 'seenBy']) {
+    final values = story[field];
+    if (values is List) uids.addAll(values.whereType<String>());
+  }
+  return uids.length;
+}
+
+ColorFilter? _storyImageFilter(String? filter) {
+  const grayscale = <double>[
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+  const sepia = <double>[
+    0.393,
+    0.769,
+    0.189,
+    0,
+    0,
+    0.349,
+    0.686,
+    0.168,
+    0,
+    0,
+    0.272,
+    0.534,
+    0.131,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+  switch (filter) {
+    case 'grayscale(100%)':
+      return const ColorFilter.matrix(grayscale);
+    case 'sepia(100%)':
+      return const ColorFilter.matrix(sepia);
+    case 'invert(100%)':
+      return const ColorFilter.matrix(<double>[
+        -1,
+        0,
+        0,
+        0,
+        255,
+        0,
+        -1,
+        0,
+        0,
+        255,
+        0,
+        0,
+        -1,
+        0,
+        255,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]);
+    case 'hue-rotate(90deg)':
+      return const ColorFilter.matrix(<double>[
+        0.213,
+        -0.715,
+        0.072,
+        0,
+        0,
+        0.143,
+        0.140,
+        -0.283,
+        0,
+        0,
+        -0.787,
+        0.715,
+        1.072,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]);
+    case 'contrast(150%) saturate(150%)':
+      return const ColorFilter.matrix(<double>[
+        2.0895,
+        -0.53625,
+        -0.054,
+        0,
+        -63.75,
+        -0.15975,
+        1.71375,
+        -0.054,
+        0,
+        -63.75,
+        -0.15975,
+        -0.53625,
+        2.196,
+        0,
+        -63.75,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]);
+    default:
+      return null;
+  }
+}
+
+ImageProvider<Object>? _storyImageProvider(String? source) {
+  if (source == null || source.isEmpty) return null;
+  if (!source.startsWith('data:')) return NetworkImage(source);
+  try {
+    final data = UriData.fromUri(Uri.parse(source));
+    return MemoryImage(data.contentAsBytes());
+  } on FormatException {
+    return null;
+  }
+}
+
+Color? _storyOverlayColor(dynamic value) {
+  if (value is num) return Color(value.toInt());
+  if (value is! String) return null;
+  final hex = RegExp(r'^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$').firstMatch(value);
+  if (hex != null) {
+    final digits = hex.group(1)!;
+    final parsed = int.parse(digits, radix: 16);
+    return Color(digits.length == 6 ? 0xff000000 | parsed : parsed);
+  }
+  final rgb = RegExp(
+    r'^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$',
+  ).firstMatch(value);
+  if (rgb == null) return null;
+  final alpha = (double.tryParse(rgb.group(4) ?? '1')?.clamp(0.0, 1.0) ?? 1.0)
+      .toDouble();
+  return Color.fromRGBO(
+    int.parse(rgb.group(1)!),
+    int.parse(rgb.group(2)!),
+    int.parse(rgb.group(3)!),
+    alpha,
+  );
+}
+
+List<Widget> _buildWebStoryTexts(
+  dynamic rawTexts,
+  BoxConstraints constraints, {
+  required BuildContext context,
+  dynamic rawMentionMap,
+}) {
+  if (rawTexts is String) {
+    try {
+      rawTexts = jsonDecode(rawTexts);
+    } on FormatException {
+      return const [];
+    }
+  }
+  if (rawTexts is! List) return const [];
+  final mentionMap = rawMentionMap is Map
+      ? rawMentionMap.map(
+          (key, value) => MapEntry('$key'.toLowerCase(), '$value'),
+        )
+      : <String, String>{};
+  final textLayers =
+      rawTexts.whereType<Map>().map((rawLayer) {
+        final layer = Map<String, dynamic>.from(rawLayer);
+        final x = (layer['x'] as num?)?.toDouble();
+        final y = (layer['y'] as num?)?.toDouble();
+        if (x != null && x >= 0 && x <= 1) layer['x'] = x * 100;
+        if (y != null && y >= 0 && y <= 1) layer['y'] = y * 100;
+        layer['size'] ??= layer['fontSize'];
+        final style = '${layer['fontStyle'] ?? ''}';
+        layer['font'] ??= style == 'Classic' ? 'serif' : 'sans-serif';
+        if (layer['effect'] == 'Glow') {
+          layer['bgColor'] ??= '#000000';
+          layer['bgAlpha'] ??= 0.25;
+        }
+        return layer;
+      }).toList()..sort((a, b) {
+        final aZ = (a['zIndex'] as num?)?.toDouble() ?? 0;
+        final bZ = (b['zIndex'] as num?)?.toDouble() ?? 0;
+        return aZ.compareTo(bZ);
+      });
+  return textLayers.map((layer) {
+    final x = ((layer['x'] as num?)?.toDouble() ?? 50)
+        .clamp(0.0, 100.0)
+        .toDouble();
+    final y = ((layer['y'] as num?)?.toDouble() ?? 50)
+        .clamp(0.0, 100.0)
+        .toDouble();
+    final foreground = _storyOverlayColor(layer['color']) ?? Colors.white;
+    final background = _storyOverlayColor(layer['bgColor']);
+    final backgroundAlpha =
+        (((layer['bgAlpha'] as num?)?.toDouble() ?? 0).clamp(
+          0.0,
+          1.0,
+        )).toDouble();
+    final rotation =
+        ((layer['rotation'] as num?)?.toDouble() ?? 0) * math.pi / 180;
+    final font = '${layer['font'] ?? ''}';
+    final fontFamily =
+        const {'serif', 'sans-serif', 'monospace', 'cursive'}.contains(font)
+        ? font
+        : null;
+    final size = (((layer['size'] as num?)?.toDouble() ?? 30).clamp(
+      12.0,
+      72.0,
+    )).toDouble();
+    final borderSize = ((layer['borderSize'] as num?)?.toDouble() ?? 0)
+        .clamp(0.0, 8.0)
+        .toDouble();
+    final borderColor = _storyOverlayColor(layer['borderColor']);
+    final opacity = ((layer['opacity'] as num?)?.toDouble() ?? 1)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final letterSpacing = (layer['spacing'] as num?)?.toDouble() ?? 0;
+    final animation = '${layer['animation'] ?? 'none'}';
+    final outlineSize = ((layer['textOutlineSize'] as num?)?.toDouble() ?? 0)
+        .clamp(0.0, 8.0)
+        .toDouble();
+    final text = '${layer['text'] ?? ''}';
+    if (text.isEmpty) return const SizedBox.shrink();
+    final style = TextStyle(
+      color: foreground,
+      fontSize: size,
+      fontFamily: fontFamily,
+      fontWeight: FontWeight.w700,
+      letterSpacing: letterSpacing,
+      shadows: [
+        const Shadow(color: Colors.black54, blurRadius: 4),
+        if (outlineSize > 0)
+          Shadow(
+            color:
+                _storyOverlayColor(layer['textOutlineColor']) ?? Colors.black,
+            blurRadius: outlineSize,
+          ),
+      ],
+    );
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in RegExp(r'@([\w_]+)').allMatches(text)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, match.start)));
+      }
+      final uid = mentionMap[match.group(1)!.toLowerCase()];
+      if (uid == null) {
+        spans.add(TextSpan(text: match.group(0)));
+      } else {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: InkWell(
+              onTap: () => _openCreatorProfilePage(context, uid),
+              child: Text(
+                match.group(0)!,
+                style: style.copyWith(color: const Color(0xff60a5fa)),
+              ),
+            ),
+          ),
+        );
+      }
+      cursor = match.end;
+    }
+    if (cursor < text.length) spans.add(TextSpan(text: text.substring(cursor)));
+    if (spans.isEmpty) spans.add(TextSpan(text: text));
+    return Positioned(
+      left: constraints.maxWidth * x / 100,
+      top: constraints.maxHeight * y / 100,
+      child: FractionalTranslation(
+        translation: const Offset(-0.5, -0.5),
+        child: Transform.rotate(
+          angle: rotation,
+          child: Container(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.88),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration:
+                background != null && backgroundAlpha > 0 || borderSize > 0
+                ? BoxDecoration(
+                    color: background != null && backgroundAlpha > 0
+                        ? background.withValues(alpha: backgroundAlpha)
+                        : null,
+                    borderRadius: BorderRadius.circular(4),
+                    border: borderSize > 0 && borderColor != null
+                        ? Border.all(color: borderColor, width: borderSize)
+                        : null,
+                  )
+                : null,
+            child: Opacity(
+              opacity: opacity,
+              child: _StoryTextMotion(
+                animation: animation,
+                child: Text.rich(
+                  TextSpan(children: spans, style: style),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }).toList();
+}
+
 class _StoryViewerDialog extends StatefulWidget {
   const _StoryViewerDialog({
     required this.authorUid,
     required this.stories,
     required this.initialIndex,
+    required this.onStoryShown,
   });
 
   final String authorUid;
   final List<Map<String, dynamic>> stories;
   final int initialIndex;
+  final ValueChanged<String> onStoryShown;
 
   @override
   State<_StoryViewerDialog> createState() => _StoryViewerDialogState();
 }
 
-class _StoryViewerDialogState extends State<_StoryViewerDialog> {
+class _StoryViewerDialogState extends State<_StoryViewerDialog>
+    with TickerProviderStateMixin {
   late final PageController _pageController;
+  final TextEditingController _replyController = TextEditingController();
   late int _index;
   VideoPlayerController? _videoController;
-  Timer? _autoAdvanceTimer;
+  VideoPlayerController? _audioController;
+  AnimationController? _progressController;
+  Timer? _audioLimitTimer;
+  DateTime? _audioLimitStartedAt;
+  Duration _audioLimitRemaining = Duration.zero;
   bool _isPaused = false;
-
+  bool _audioMuted = false;
+  double _audioVolume = 1;
   static const Duration _storyDuration = Duration(seconds: 5);
+  bool _videoAdvanceQueued = false;
+  bool _isSendingReply = false;
+  bool _isUpdatingLike = false;
+
+  Map<String, dynamic> get _currentStory => widget.stories[_index];
+
+  bool get _isOwner =>
+      FirebaseAuth.instance.currentUser?.uid == _currentStory['authorUid'];
+
+  List<String> get _currentLikes =>
+      (_currentStory['likes'] as List? ?? const [])
+          .whereType<String>()
+          .toSet()
+          .toList();
+
+  bool get _currentUserLiked {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    return uid != null && _currentLikes.contains(uid);
+  }
 
   @override
   void initState() {
     super.initState();
     _index = widget.initialIndex.clamp(0, widget.stories.length - 1);
     _pageController = PageController(initialPage: _index);
+    _notifyStoryShown(_index);
     _attachVideoForIndex(_index);
+    _attachAudioForIndex(_index);
     _startAutoAdvance();
+  }
+
+  void _notifyStoryShown(int index) {
+    final storyId = '${widget.stories[index]['id'] ?? ''}';
+    if (storyId.isNotEmpty) widget.onStoryShown(storyId);
   }
 
   Future<void> _attachVideoForIndex(int index) async {
     final story = widget.stories[index];
     final url = story['statusVideo'] as String?;
+    _videoAdvanceQueued = false;
+    final previous = _videoController;
+    _videoController = null;
+    await previous?.dispose();
     if (url == null || url.isEmpty) {
-      _videoController?.dispose();
-      _videoController = null;
       if (mounted) setState(() {});
       return;
     }
 
-    _videoController?.dispose();
     final controller = VideoPlayerController.networkUrl(Uri.parse(url));
     _videoController = controller;
     try {
       await controller.initialize();
-      await controller.setLooping(true);
+      if (!mounted ||
+          index != _index ||
+          !identical(_videoController, controller)) {
+        await controller.dispose();
+        return;
+      }
+      await controller.setLooping(false);
       await controller.setVolume(0);
-      await controller.play();
-    } catch (_) {
-      _videoController?.dispose();
-      _videoController = null;
+      controller.addListener(_handleVideoProgress);
+      if (!_isPaused) await controller.play();
+    } catch (error) {
+      if (identical(_videoController, controller)) {
+        _videoController = null;
+      }
+      await controller.dispose();
+      debugPrint('Could not initialize story video: $error');
+      if (mounted && index == _index) _startAutoAdvance();
     }
     if (mounted) setState(() {});
   }
 
+  Future<void> _attachAudioForIndex(int index) async {
+    final previous = _audioController;
+    _audioController = null;
+    _audioLimitTimer?.cancel();
+    _audioLimitTimer = null;
+    _audioLimitStartedAt = null;
+    _audioLimitRemaining = Duration.zero;
+    await previous?.dispose();
+    final story = widget.stories[index];
+    final url = story['audioData'] as String?;
+    if (url == null || url.isEmpty) return;
+    final controller = VideoPlayerController.networkUrl(Uri.parse(url));
+    _audioController = controller;
+    try {
+      await controller.initialize();
+      if (!mounted ||
+          index != _index ||
+          !identical(_audioController, controller)) {
+        await controller.dispose();
+        return;
+      }
+      await controller.setLooping(true);
+      final settings = story['audioSettings'];
+      final audioSettings =
+          settings is List && settings.isNotEmpty && settings.first is Map
+          ? settings.first as Map
+          : null;
+      _audioVolume = ((audioSettings?['volume'] as num?)?.toDouble() ?? 1)
+          .clamp(0.0, 1.0)
+          .toDouble();
+      final durationMs = (audioSettings?['duration'] as num?)?.toInt() ?? 0;
+      if (durationMs > 0) {
+        _audioLimitRemaining = Duration(milliseconds: durationMs);
+      }
+      await controller.setVolume(_audioMuted ? 0 : _audioVolume);
+      final mediaStart = (audioSettings?['mediaStart'] as num?)?.toDouble();
+      if (mediaStart != null && mediaStart > 0) {
+        await controller.seekTo(
+          Duration(milliseconds: (mediaStart * 1000).round()),
+        );
+      }
+      if (!_isPaused) {
+        await controller.play();
+        _startAudioLimitTimer();
+      }
+    } catch (error) {
+      if (identical(_audioController, controller)) _audioController = null;
+      await controller.dispose();
+      debugPrint('Could not initialize story audio: $error');
+      if (mounted && index == _index) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not play story audio')),
+        );
+      }
+    }
+  }
+
   void _startAutoAdvance() {
-    if (_isPaused) return;
-    _autoAdvanceTimer?.cancel();
     final current = widget.stories[_index];
     final videoUrl = current['statusVideo'] as String?;
-    final duration = (videoUrl != null && videoUrl.isNotEmpty)
-        ? const Duration(seconds: 6)
-        : _storyDuration;
+    if (videoUrl != null && videoUrl.isNotEmpty && _videoController != null) {
+      _progressController?.stop();
+      _progressController?.dispose();
+      _progressController = null;
+      return;
+    }
+    _progressController?.dispose();
+    _progressController =
+        AnimationController(vsync: this, duration: _storyDuration)
+          ..addListener(() {
+            if (mounted) setState(() {});
+          })
+          ..addStatusListener((status) {
+            if (status == AnimationStatus.completed) _advanceCurrentStory();
+          });
+    if (_isPaused) {
+      _progressController!.stop();
+    } else {
+      _progressController!.forward();
+    }
+    setState(() {});
+  }
 
-    _autoAdvanceTimer = Timer(duration, () {
-      if (!mounted || _isPaused) return;
-      if (_index < widget.stories.length - 1) {
-        _goToStory(_index + 1);
-      } else {
-        Navigator.pop(context);
-      }
+  void _handleVideoProgress() {
+    final controller = _videoController;
+    if (!mounted || controller == null || !controller.value.isInitialized)
+      return;
+    if (controller.value.isCompleted && !_isPaused && !_videoAdvanceQueued) {
+      _videoAdvanceQueued = true;
+      _advanceCurrentStory();
+      return;
+    }
+    setState(() {});
+  }
+
+  void _startAudioLimitTimer() {
+    if (_audioLimitRemaining == Duration.zero ||
+        _audioLimitTimer != null ||
+        _isPaused) {
+      return;
+    }
+    _audioLimitStartedAt = DateTime.now();
+    _audioLimitTimer = Timer(_audioLimitRemaining, () {
+      _audioLimitTimer = null;
+      _audioLimitStartedAt = null;
+      _audioLimitRemaining = Duration.zero;
+      _audioController?.pause();
     });
+  }
+
+  void _pauseAudioLimitTimer() {
+    final startedAt = _audioLimitStartedAt;
+    if (startedAt == null) return;
+    _audioLimitRemaining -= DateTime.now().difference(startedAt);
+    if (_audioLimitRemaining.isNegative) {
+      _audioLimitRemaining = Duration.zero;
+    }
+    _audioLimitTimer?.cancel();
+    _audioLimitTimer = null;
+    _audioLimitStartedAt = null;
+  }
+
+  void _advanceCurrentStory() {
+    if (!mounted) return;
+    if (_index < widget.stories.length - 1) {
+      _goToStory(_index + 1);
+    } else {
+      Navigator.pop(context);
+    }
   }
 
   void _togglePause(bool value) {
     if (!mounted) return;
     setState(() => _isPaused = value);
     if (value) {
-      _autoAdvanceTimer?.cancel();
       _videoController?.pause();
+      _audioController?.pause();
+      _pauseAudioLimitTimer();
+      _progressController?.stop();
     } else {
       if (_videoController != null && _videoController!.value.isInitialized) {
         _videoController!.play();
       }
-      _startAutoAdvance();
+      if (_audioController != null &&
+          _audioController!.value.isInitialized &&
+          !_audioMuted) {
+        _audioController!.play();
+        _startAudioLimitTimer();
+      }
+      _progressController?.forward();
     }
+  }
+
+  void _toggleAudioMute() {
+    final controller = _audioController;
+    if (controller == null || !controller.value.isInitialized) return;
+    setState(() => _audioMuted = !_audioMuted);
+    controller.setVolume(_audioMuted ? 0 : _audioVolume);
   }
 
   void _goToStory(int nextIndex) {
@@ -15506,28 +17733,455 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
       Navigator.pop(context);
       return;
     }
-
     _pageController.animateToPage(
       nextIndex,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeInOut,
     );
-    setState(() => _index = nextIndex);
-    _attachVideoForIndex(nextIndex);
+  }
+
+  void _onPageChanged(int index) {
+    if (index == _index) return;
+    setState(() => _index = index);
+    _notifyStoryShown(index);
+    _attachVideoForIndex(index);
+    _attachAudioForIndex(index);
     _startAutoAdvance();
+  }
+
+  Future<void> _toggleLike() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final storyId = '${_currentStory['id'] ?? ''}';
+    if (user == null || storyId.isEmpty || _isUpdatingLike) return;
+    setState(() => _isUpdatingLike = true);
+    final reference = FirebaseFirestore.instance
+        .collection('stories')
+        .doc(storyId);
+    try {
+      final liked = await FirebaseFirestore.instance.runTransaction((
+        transaction,
+      ) async {
+        final snapshot = await transaction.get(reference);
+        if (!snapshot.exists) throw StateError('Story no longer exists');
+        final likes = (snapshot.data()?['likes'] as List? ?? const [])
+            .whereType<String>()
+            .toSet();
+        final wasLiked = likes.contains(user.uid);
+        transaction.update(reference, {
+          'likes': wasLiked
+              ? FieldValue.arrayRemove([user.uid])
+              : FieldValue.arrayUnion([user.uid]),
+        });
+        return !wasLiked;
+      });
+      if (mounted && '${_currentStory['id'] ?? ''}' == storyId) {
+        final likes = _currentLikes.toSet();
+        if (liked) {
+          likes.add(user.uid);
+        } else {
+          likes.remove(user.uid);
+        }
+        setState(() => _currentStory['likes'] = likes.toList());
+      }
+    } catch (error) {
+      debugPrint('Could not update story like: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not update story like')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUpdatingLike = false);
+    }
+  }
+
+  Future<void> _showStoryUsers({required bool viewers}) async {
+    final storyId = '${_currentStory['id'] ?? ''}';
+    if (storyId.isEmpty) return;
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('stories')
+          .doc(storyId)
+          .get();
+      if (!snapshot.exists) throw StateError('Story no longer exists');
+      final data = snapshot.data() ?? const <String, dynamic>{};
+      final ids = <String>{};
+      if (viewers) {
+        final rawViewers = data['viewers'];
+        if (rawViewers is List) {
+          for (final entry in rawViewers) {
+            final id = entry is String
+                ? entry
+                : entry is Map
+                ? '${entry['uid'] ?? ''}'
+                : '';
+            if (id.isNotEmpty) ids.add(id);
+          }
+        }
+        for (final key in ['viewedByUids', 'seenBy']) {
+          final values = data[key];
+          if (values is List) ids.addAll(values.whereType<String>());
+        }
+      } else {
+        final values = data['likes'];
+        if (values is List) ids.addAll(values.whereType<String>());
+      }
+
+      final profiles = <String, Map<String, dynamic>>{};
+      final userIds = ids.toList();
+      for (var start = 0; start < userIds.length; start += 30) {
+        final batch = userIds.skip(start).take(30).toList();
+        final users = await FirebaseFirestore.instance
+            .collection('users')
+            .where(FieldPath.documentId, whereIn: batch)
+            .get();
+        for (final profile in users.docs) {
+          profiles[profile.id] = profile.data();
+        }
+      }
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: const Color(0xff171717),
+        builder: (sheetContext) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.6,
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text(
+                    viewers
+                        ? 'Viewers (${ids.length})'
+                        : 'Likes (${ids.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  trailing: IconButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+                Expanded(
+                  child: ids.isEmpty
+                      ? Center(
+                          child: Text(
+                            viewers
+                                ? 'No one has viewed this story yet.'
+                                : 'No one has liked this story yet.',
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                        )
+                      : ListView(
+                          children: userIds.map((uid) {
+                            final profile = profiles[uid] ?? const {};
+                            final photo = _creatorAvatarProvider(
+                              profile['photoURL'] as String?,
+                            );
+                            return ListTile(
+                              leading: CircleAvatar(
+                                backgroundImage: photo,
+                                child: photo == null
+                                    ? const Icon(Icons.person_outline)
+                                    : null,
+                              ),
+                              title: Text('${profile['name'] ?? 'User'}'),
+                              subtitle: Text(
+                                profile['username'] == null
+                                    ? ''
+                                    : '@${profile['username']}',
+                              ),
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                unawaited(
+                                  _openCreatorProfilePage(context, uid),
+                                );
+                              },
+                            );
+                          }).toList(),
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      debugPrint(
+        'Could not load story ${viewers ? 'viewers' : 'likes'}: $error',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Could not load story ${viewers ? 'viewers' : 'likes'}',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _sendStoryReply() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final recipientUid = '${_currentStory['authorUid'] ?? ''}';
+    final storyId = '${_currentStory['id'] ?? ''}';
+    final text = _replyController.text.trim();
+    if (user == null ||
+        recipientUid.isEmpty ||
+        recipientUid == user.uid ||
+        storyId.isEmpty ||
+        text.isEmpty ||
+        _isSendingReply) {
+      return;
+    }
+    setState(() => _isSendingReply = true);
+    final conversationId = user.uid.compareTo(recipientUid) < 0
+        ? '${user.uid}_$recipientUid'
+        : '${recipientUid}_${user.uid}';
+    final conversation = FirebaseFirestore.instance
+        .collection('conversations')
+        .doc(conversationId);
+    try {
+      final profiles = await Future.wait([
+        FirebaseFirestore.instance.collection('users').doc(user.uid).get(),
+        FirebaseFirestore.instance.collection('users').doc(recipientUid).get(),
+      ]);
+      final senderProfile = profiles[0].data() ?? const <String, dynamic>{};
+      final recipientProfile = profiles[1].data() ?? const <String, dynamic>{};
+      final messageRef = conversation.collection('messages').doc();
+      final batch = FirebaseFirestore.instance.batch();
+      batch.set(messageRef, {
+        'type': 'story_reply',
+        'content': text,
+        'text': text,
+        'storyImage': _currentStory['statusImage'],
+        'storyMessage':
+            _currentStory['statusMessage'] ??
+            _currentStory['storyText'] ??
+            _currentStory['text'],
+        'storyId': storyId,
+        'senderUid': user.uid,
+        'timestamp': FieldValue.serverTimestamp(),
+      });
+      batch.set(conversation, {
+        'participants': [user.uid, recipientUid],
+        'participantDetails': {
+          user.uid: {
+            'name': senderProfile['name'] ?? user.displayName ?? 'User',
+            'photoURL': senderProfile['photoURL'] ?? user.photoURL,
+          },
+          recipientUid: {
+            'name': recipientProfile['name'] ?? 'User',
+            'photoURL': recipientProfile['photoURL'],
+          },
+        },
+        'lastMessage': {
+          'text': text,
+          'senderUid': user.uid,
+          'timestamp': FieldValue.serverTimestamp(),
+          'isRead': false,
+        },
+      }, SetOptions(merge: true));
+      await batch.commit();
+      _replyController.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Story reply sent')));
+      }
+    } catch (error) {
+      debugPrint('Could not send story reply: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not send story reply')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSendingReply = false);
+    }
+  }
+
+  Future<void> _remixCurrentStory() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final storyId = '${_currentStory['id'] ?? ''}';
+    final imageUrl = _currentStory['statusImage'] as String?;
+    final mentionedUids = _currentStory['mentionedUids'];
+    if (user == null ||
+        storyId.isEmpty ||
+        imageUrl == null ||
+        imageUrl.isEmpty ||
+        mentionedUids is! List ||
+        !mentionedUids.contains(user.uid) ||
+        _isSendingReply) {
+      return;
+    }
+    setState(() => _isSendingReply = true);
+    try {
+      final imageBytes = imageUrl.startsWith('data:')
+          ? UriData.fromUri(Uri.parse(imageUrl)).contentAsBytes()
+          : await FirebaseStorage.instance
+                .refFromURL(imageUrl)
+                .getData(20 * 1024 * 1024);
+      if (imageBytes == null || imageBytes.isEmpty) {
+        throw StateError('Story image could not be copied');
+      }
+      final profile = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final profileData = profile.data() ?? const <String, dynamic>{};
+      final authorName = '${_currentStory['authorName'] ?? 'Creator'}';
+      final storageRef = FirebaseStorage.instance.ref(
+        'stories/${user.uid}_${DateTime.now().millisecondsSinceEpoch}_remix.jpg',
+      );
+      await storageRef.putData(
+        imageBytes,
+        SettableMetadata(contentType: 'image/jpeg'),
+      );
+      final copiedImageUrl = await storageRef.getDownloadURL();
+      await FirebaseFirestore.instance.collection('stories').add({
+        'authorUid': user.uid,
+        'authorName': profileData['name'] ?? user.displayName ?? 'User',
+        'authorPhoto': profileData['photoURL'] ?? user.photoURL,
+        'status': 'active',
+        'mediaType': 'image',
+        'statusImage': copiedImageUrl,
+        'statusVideo': null,
+        'statusMessage': null,
+        'storyText': null,
+        'storyGradient': '#6d28d9',
+        'timestamp': FieldValue.serverTimestamp(),
+        'expiresAt': DateTime.now()
+            .add(const Duration(hours: 24))
+            .toUtc()
+            .toIso8601String(),
+        'texts': [
+          {
+            'text': 'Via $authorName',
+            'x': 50,
+            'y': 12,
+            'color': '#ffffff',
+            'size': 24,
+            'font': 'sans-serif',
+            'bgColor': '#000000',
+            'bgAlpha': 0.35,
+            'zIndex': 20,
+          },
+        ],
+        'sourceStoryId': storyId,
+        'likes': const <String>[],
+        'viewers': const <Map<String, dynamic>>[],
+        'viewedByUids': const <String>[],
+        'seenBy': const <String>[],
+      });
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.pop(context);
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Added to your story')),
+      );
+    } catch (error) {
+      debugPrint('Could not remix story: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Could not add story')));
+      }
+    } finally {
+      if (mounted) setState(() => _isSendingReply = false);
+    }
+  }
+
+  Future<void> _deleteStory() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final storyId = '${_currentStory['id'] ?? ''}';
+    if (user == null || !_isOwner || storyId.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete story?'),
+        content: const Text('This story will be permanently removed.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final story = Map<String, dynamic>.from(_currentStory);
+      await FirebaseFirestore.instance
+          .collection('stories')
+          .doc(storyId)
+          .delete();
+      var cleanupFailed = false;
+      for (final key in [
+        'statusImage',
+        'statusVideo',
+        'storyDrawing',
+        'audioData',
+      ]) {
+        final source = story[key];
+        if (source is! String || source.isEmpty || source.startsWith('data:')) {
+          continue;
+        }
+        try {
+          await FirebaseStorage.instance.refFromURL(source).delete();
+        } catch (error) {
+          cleanupFailed = true;
+          debugPrint('Could not remove deleted story media: $error');
+        }
+      }
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.pop(context);
+      if (cleanupFailed && messenger != null) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Story deleted; some media could not be removed'),
+          ),
+        );
+      }
+    } catch (error) {
+      debugPrint('Could not delete story: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Could not delete story')));
+      }
+    }
   }
 
   @override
   void dispose() {
-    _autoAdvanceTimer?.cancel();
+    _progressController?.dispose();
+    _audioLimitTimer?.cancel();
     _pageController.dispose();
+    _replyController.dispose();
+    _videoController?.removeListener(_handleVideoProgress);
     _videoController?.dispose();
+    _audioController?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final story = widget.stories[_index];
+    final activeVideo = _videoController;
+    final videoValue = activeVideo?.value;
+    final progress =
+        videoValue != null &&
+            videoValue.isInitialized &&
+            videoValue.duration.inMilliseconds > 0
+        ? (videoValue.position.inMilliseconds /
+                  videoValue.duration.inMilliseconds)
+              .clamp(0.0, 1.0)
+        : (_progressController?.value ?? 0.0);
     final authorName = '${story['authorName'] ?? 'Creator'}';
     final authorPhoto = _creatorAvatarProvider(story['authorPhoto'] as String?);
     final imageUrl = story['statusImage'] as String?;
@@ -15539,9 +18193,22 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
     final textColorValue = story['storyTextColor'] as int? ?? 0xffffffff;
     final textColor = Color(textColorValue);
     final textSize = (story['storyTextSize'] as num?)?.toDouble() ?? 26;
+    final rawStoryTextLayers = story['texts'] ?? story['storyTextData'];
+    final hasTextLayers =
+        rawStoryTextLayers is List && rawStoryTextLayers.isNotEmpty ||
+        rawStoryTextLayers is String && rawStoryTextLayers.isNotEmpty;
     final hasMedia =
         (imageUrl != null && imageUrl.isNotEmpty) ||
         (videoUrl != null && videoUrl.isNotEmpty);
+    final currentUid = FirebaseAuth.instance.currentUser?.uid;
+    final storyMentions = story['mentionedUids'];
+    final canRemix =
+        currentUid != null &&
+        storyMentions is List &&
+        storyMentions.contains(currentUid) &&
+        imageUrl != null &&
+        imageUrl.isNotEmpty &&
+        !_isOwner;
 
     return Dialog(
       insetPadding: EdgeInsets.zero,
@@ -15552,6 +18219,11 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
         onLongPressEnd: (_) => _togglePause(false),
         onLongPressCancel: () => _togglePause(false),
         onTapUp: (details) {
+          final height = MediaQuery.sizeOf(context).height;
+          if (details.localPosition.dy < 110 ||
+              details.localPosition.dy > height - 170) {
+            return;
+          }
           final width = MediaQuery.sizeOf(context).width;
           final localX = details.localPosition.dx;
           if (localX < width * 0.45) {
@@ -15572,11 +18244,7 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
               PageView.builder(
                 controller: _pageController,
                 itemCount: widget.stories.length,
-                onPageChanged: (i) {
-                  setState(() => _index = i);
-                  _attachVideoForIndex(i);
-                  _startAutoAdvance();
-                },
+                onPageChanged: _onPageChanged,
                 itemBuilder: (context, index) {
                   final item = widget.stories[index];
                   final itemImageUrl = item['statusImage'] as String?;
@@ -15601,67 +18269,129 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
                     (item['storyBackgroundColor'] as int?) ??
                         const Color(0xff1f2937).value,
                   );
+                  final itemImageProvider = _storyImageProvider(itemImageUrl);
+                  final drawingProvider = _storyImageProvider(
+                    item['storyDrawing'] as String?,
+                  );
 
                   return Container(
                     color: Colors.black,
-                    child: Center(
-                      child: itemHasMedia
-                          ? (itemImageUrl != null && itemImageUrl.isNotEmpty
-                                ? Image.network(
-                                    itemImageUrl,
-                                    fit: BoxFit.contain,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Center(
+                            child: itemHasMedia
+                                ? (itemImageUrl != null &&
+                                          itemImageUrl.isNotEmpty
+                                      ? (itemImageProvider == null
+                                            ? const Icon(
+                                                Icons.broken_image_outlined,
+                                                size: 50,
+                                                color: Colors.white70,
+                                              )
+                                            : ColorFiltered(
+                                                colorFilter:
+                                                    _storyImageFilter(
+                                                      item['imageFilter']
+                                                          as String?,
+                                                    ) ??
+                                                    const ColorFilter.mode(
+                                                      Colors.transparent,
+                                                      BlendMode.dst,
+                                                    ),
+                                                child: Image(
+                                                  image: itemImageProvider,
+                                                  fit: BoxFit.contain,
+                                                  width: double.infinity,
+                                                  height: double.infinity,
+                                                  errorBuilder: (_, __, ___) =>
+                                                      const Icon(
+                                                        Icons
+                                                            .broken_image_outlined,
+                                                        size: 50,
+                                                        color: Colors.white70,
+                                                      ),
+                                                ),
+                                              ))
+                                      : (itemVideoUrl != null &&
+                                                itemVideoUrl.isNotEmpty
+                                            ? (_videoController != null &&
+                                                      _videoController!
+                                                          .value
+                                                          .isInitialized
+                                                  ? AspectRatio(
+                                                      aspectRatio:
+                                                          _videoController!
+                                                              .value
+                                                              .aspectRatio,
+                                                      child: ColorFiltered(
+                                                        colorFilter:
+                                                            _storyImageFilter(
+                                                              item['imageFilter']
+                                                                  as String?,
+                                                            ) ??
+                                                            const ColorFilter.mode(
+                                                              Colors
+                                                                  .transparent,
+                                                              BlendMode.dst,
+                                                            ),
+                                                        child: VideoPlayer(
+                                                          _videoController!,
+                                                        ),
+                                                      ),
+                                                    )
+                                                  : const Center(
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                            color: Color(
+                                                              0xfff59e0b,
+                                                            ),
+                                                          ),
+                                                    ))
+                                            : const Icon(
+                                                Icons
+                                                    .image_not_supported_outlined,
+                                                size: 42,
+                                                color: Colors.white70,
+                                              )))
+                                : Container(
                                     width: double.infinity,
                                     height: double.infinity,
-                                    errorBuilder: (_, __, ___) => const Icon(
-                                      Icons.broken_image_outlined,
-                                      size: 50,
-                                      color: Colors.white70,
+                                    padding: const EdgeInsets.all(28),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: backgroundColor,
                                     ),
-                                  )
-                                : (itemVideoUrl != null &&
-                                          itemVideoUrl.isNotEmpty
-                                      ? (_videoController != null &&
-                                                _videoController!
-                                                    .value
-                                                    .isInitialized
-                                            ? AspectRatio(
-                                                aspectRatio: _videoController!
-                                                    .value
-                                                    .aspectRatio,
-                                                child: VideoPlayer(
-                                                  _videoController!,
-                                                ),
-                                              )
-                                            : const Center(
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      color: Color(0xfff59e0b),
-                                                    ),
-                                              ))
-                                      : const Center(
-                                          child: Icon(
-                                            Icons.image_not_supported_outlined,
-                                            size: 42,
-                                            color: Colors.white70,
-                                          ),
-                                        )))
-                          : Container(
-                              width: double.infinity,
-                              height: double.infinity,
-                              padding: const EdgeInsets.all(28),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(color: backgroundColor),
-                              child: Text(
-                                itemText.isEmpty ? 'Story' : itemText,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: itemTextColor,
-                                  fontSize: itemTextSize,
-                                  fontWeight: FontWeight.w700,
-                                  height: 1.2,
+                                    child: Text(
+                                      itemText.isEmpty ? 'Story' : itemText,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: itemTextColor,
+                                        fontSize: itemTextSize,
+                                        fontWeight: FontWeight.w700,
+                                        height: 1.2,
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          if (drawingProvider != null)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: Image(
+                                  image: drawingProvider,
+                                  fit: BoxFit.contain,
                                 ),
                               ),
                             ),
+                          ..._buildWebStoryTexts(
+                            item['texts'] ?? item['storyTextData'],
+                            constraints,
+                            context: context,
+                            rawMentionMap: item['mentionMap'],
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -15689,23 +18419,34 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
                   child: Column(
                     children: [
                       Row(
-                        children: List.generate(
-                          widget.stories.length,
-                          (i) => Expanded(
-                            child: Container(
-                              margin: EdgeInsets.only(
+                        children: List.generate(widget.stories.length, (i) {
+                          final value = i < _index
+                              ? 1.0
+                              : i == _index
+                              ? progress
+                              : 0.0;
+                          return Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(
                                 right: i == widget.stories.length - 1 ? 0 : 4,
                               ),
-                              height: 3,
-                              decoration: BoxDecoration(
-                                color: i <= _index
-                                    ? Colors.white
-                                    : Colors.white.withValues(alpha: 0.35),
+                              child: ClipRRect(
                                 borderRadius: BorderRadius.circular(2),
+                                child: LinearProgressIndicator(
+                                  value: value,
+                                  minHeight: 3,
+                                  backgroundColor: Colors.white.withValues(
+                                    alpha: 0.35,
+                                  ),
+                                  valueColor:
+                                      const AlwaysStoppedAnimation<Color>(
+                                        Colors.white,
+                                      ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
+                          );
+                        }),
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -15743,6 +18484,20 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
                               ),
                             ),
                           ),
+                          if (story['audioData'] is String &&
+                              (story['audioData'] as String).isNotEmpty)
+                            IconButton(
+                              tooltip: _audioMuted
+                                  ? 'Unmute story audio'
+                                  : 'Mute story audio',
+                              onPressed: _toggleAudioMute,
+                              icon: Icon(
+                                _audioMuted
+                                    ? Icons.volume_off
+                                    : Icons.volume_up,
+                                color: Colors.white,
+                              ),
+                            ),
                           _CreatorFollowButton(creatorUid: widget.authorUid),
                           IconButton(
                             onPressed: () => Navigator.pop(context),
@@ -15754,11 +18509,11 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
                   ),
                 ),
               ),
-              if (hasMedia && textStory.isNotEmpty)
+              if (hasMedia && textStory.isNotEmpty && !hasTextLayers)
                 Positioned(
                   left: 16,
                   right: 16,
-                  bottom: 28,
+                  bottom: 106,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -15780,10 +18535,281 @@ class _StoryViewerDialogState extends State<_StoryViewerDialog> {
                     ),
                   ),
                 ),
+              Positioned(
+                left: 14,
+                right: 14,
+                bottom: 10,
+                child: SafeArea(
+                  top: false,
+                  child: _isOwner
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: TextButton.icon(
+                                onPressed: () => _showStoryUsers(viewers: true),
+                                icon: const Icon(
+                                  Icons.visibility_outlined,
+                                  color: Colors.white,
+                                ),
+                                label: Text(
+                                  '${_storyViewerCount(_currentStory)} viewers',
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: TextButton.icon(
+                                onPressed: () =>
+                                    _showStoryUsers(viewers: false),
+                                icon: const Icon(
+                                  Icons.favorite_border,
+                                  color: Colors.white,
+                                ),
+                                label: Text(
+                                  '${_currentLikes.length} likes',
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete story',
+                              onPressed: _deleteStory,
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        )
+                      : FirebaseAuth.instance.currentUser == null
+                      ? const Center(
+                          child: Text(
+                            'Log in to like or reply',
+                            style: TextStyle(color: Colors.white70),
+                          ),
+                        )
+                      : Row(
+                          children: [
+                            IconButton(
+                              tooltip: _currentUserLiked
+                                  ? 'Unlike story'
+                                  : 'Like story',
+                              onPressed: _isUpdatingLike ? null : _toggleLike,
+                              icon: Icon(
+                                _currentUserLiked
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                                color: _currentUserLiked
+                                    ? const Color(0xffff0050)
+                                    : Colors.white,
+                                size: 28,
+                              ),
+                            ),
+                            Text(
+                              '${_currentLikes.length}',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _replyController,
+                                onSubmitted: (_) => _sendStoryReply(),
+                                style: const TextStyle(color: Colors.white),
+                                decoration: InputDecoration(
+                                  hintText: 'Reply privately...',
+                                  hintStyle: const TextStyle(
+                                    color: Colors.white70,
+                                  ),
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                  filled: true,
+                                  fillColor: Colors.black54,
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                    borderSide: const BorderSide(
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(24),
+                                    borderSide: const BorderSide(
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Send reply',
+                              onPressed: _isSendingReply
+                                  ? null
+                                  : _sendStoryReply,
+                              icon: const Icon(
+                                Icons.send_rounded,
+                                color: Colors.white,
+                              ),
+                            ),
+                            if (canRemix)
+                              IconButton(
+                                tooltip: 'Add to your story',
+                                onPressed: _isSendingReply
+                                    ? null
+                                    : _remixCurrentStory,
+                                icon: const Icon(
+                                  Icons.add_box_outlined,
+                                  color: Colors.white,
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
+              ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _StoryStroke {
+  const _StoryStroke({required this.points, required this.color});
+
+  final List<Offset> points;
+  final Color color;
+}
+
+class _StoryDrawingPainter extends CustomPainter {
+  const _StoryDrawingPainter(this.strokes);
+
+  final List<_StoryStroke> strokes;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final stroke in strokes) {
+      if (stroke.points.isEmpty) continue;
+      final paint = Paint()
+        ..color = stroke.color
+        ..strokeWidth = math.max(3.0, size.shortestSide * 0.012)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      final path = Path()
+        ..moveTo(
+          stroke.points.first.dx * size.width,
+          stroke.points.first.dy * size.height,
+        );
+      for (final point in stroke.points.skip(1)) {
+        path.lineTo(point.dx * size.width, point.dy * size.height);
+      }
+      if (stroke.points.length == 1) {
+        canvas.drawCircle(
+          Offset(
+            stroke.points.first.dx * size.width,
+            stroke.points.first.dy * size.height,
+          ),
+          paint.strokeWidth / 2,
+          Paint()..color = stroke.color,
+        );
+      } else {
+        canvas.drawPath(path, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StoryDrawingPainter oldDelegate) => true;
+}
+
+class _StoryTextMotion extends StatefulWidget {
+  const _StoryTextMotion({required this.animation, required this.child});
+
+  final String animation;
+  final Widget child;
+
+  @override
+  State<_StoryTextMotion> createState() => _StoryTextMotionState();
+}
+
+class _StoryTextMotionState extends State<_StoryTextMotion>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _configureAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _StoryTextMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) _configureAnimation();
+  }
+
+  void _configureAnimation() {
+    _controller?.dispose();
+    _controller = null;
+    if (!const {
+      'bounce',
+      'pulse',
+      'zoom',
+      'slide',
+    }.contains(widget.animation)) {
+      return;
+    }
+    final looping = widget.animation == 'bounce' || widget.animation == 'pulse';
+    _controller = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: looping ? 1600 : 500),
+    );
+    if (looping) {
+      _controller!.repeat();
+    } else {
+      _controller!.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    if (controller == null) return widget.child;
+    return AnimatedBuilder(
+      animation: controller,
+      child: widget.child,
+      builder: (context, child) {
+        final value = controller.value;
+        switch (widget.animation) {
+          case 'bounce':
+            return Transform.translate(
+              offset: Offset(0, -8 * math.sin(value * math.pi * 2)),
+              child: child,
+            );
+          case 'pulse':
+            return Transform.scale(
+              scale: 1 + 0.06 * math.sin(value * math.pi * 2),
+              child: child,
+            );
+          case 'zoom':
+            return Transform.scale(scale: 0.35 + value * 0.65, child: child);
+          case 'slide':
+            return Transform.translate(
+              offset: Offset(20 * (1 - value), 0),
+              child: child,
+            );
+          default:
+            return child ?? const SizedBox.shrink();
+        }
+      },
     );
   }
 }
@@ -15859,10 +18885,15 @@ class _VideoFramePreviewState extends State<_VideoFramePreview> {
 }
 
 class _FlickPage extends StatefulWidget {
-  const _FlickPage({required this.blog, required this.isActive});
+  const _FlickPage({
+    required this.blog,
+    required this.isActive,
+    this.onPinchChanged,
+  });
 
   final BlogRecord blog;
   final bool isActive;
+  final ValueChanged<bool>? onPinchChanged;
 
   @override
   State<_FlickPage> createState() => _FlickPageState();
@@ -15870,6 +18901,7 @@ class _FlickPage extends StatefulWidget {
 
 class _FlickPageState extends State<_FlickPage> {
   static final Set<String> _viewedFlicksThisSession = <String>{};
+  final FocusNode _playerFocusNode = FocusNode(debugLabel: 'Flicks');
   VideoPlayerController? _controller;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _blogSubscription;
   late final Future<void> _ready;
@@ -15880,6 +18912,10 @@ class _FlickPageState extends State<_FlickPage> {
   bool _isFollowing = false;
   bool _isSaved = false;
   bool _showHeart = false;
+  bool _controlsHidden = false;
+  bool _edgeSpeedHeld = false;
+  bool _keyboardSpeedHeld = false;
+  bool _speedBoosted = false;
   bool _countedView = false;
   double _startSeconds = 0;
   double _endSeconds = 0;
@@ -15894,6 +18930,10 @@ class _FlickPageState extends State<_FlickPage> {
     _isLiked = widget.blog.isLiked;
     _startSeconds = widget.blog.flickStartTime;
     _endSeconds = widget.blog.flickEndTime ?? widget.blog.duration;
+    _playerFocusNode.addListener(_onPlayerFocusChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.isActive) _playerFocusNode.requestFocus();
+    });
     _blogSubscription = FirebaseFirestore.instance
         .collection('blogs')
         .doc(widget.blog.id)
@@ -15907,6 +18947,17 @@ class _FlickPageState extends State<_FlickPage> {
   void didUpdateWidget(covariant _FlickPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isActive != widget.isActive) {
+      if (widget.isActive) {
+        setState(() {
+          _controlsHidden = false;
+          _showHeart = false;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.isActive) _playerFocusNode.requestFocus();
+        });
+      } else {
+        _playerFocusNode.unfocus();
+      }
       _setFlickActive(widget.isActive);
     }
   }
@@ -15929,20 +18980,101 @@ class _FlickPageState extends State<_FlickPage> {
       );
     }
     controller.addListener(_onFlickProgress);
-    if (widget.isActive) await _setFlickActive(true);
+    if (widget.isActive) {
+      await _setFlickActive(true);
+      await _syncFlickPlaybackSpeed();
+    }
   }
 
   Future<void> _setFlickActive(bool isActive) async {
     final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) return;
     if (!isActive) {
+      _edgeSpeedHeld = false;
+      _keyboardSpeedHeld = false;
+      _controlsHidden = false;
+      if (controller == null || !controller.value.isInitialized) return;
+      await _syncFlickPlaybackSpeed();
       await controller.pause();
       return;
     }
+    if (controller == null || !controller.value.isInitialized) return;
     unawaited(
       _recordSyncedWatchHistory(widget.blog.id, category: widget.blog.category),
     );
     await controller.play();
+  }
+
+  void _onPlayerFocusChanged() {
+    if (_playerFocusNode.hasFocus || !_keyboardSpeedHeld) return;
+    _keyboardSpeedHeld = false;
+    unawaited(_syncFlickPlaybackSpeed());
+  }
+
+  KeyEventResult _handlePlayerKeyEvent(FocusNode node, KeyEvent event) {
+    if (!widget.isActive) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.keyH && event is KeyDownEvent) {
+      setState(() => _controlsHidden = !_controlsHidden);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.keyS) {
+      if (event is KeyDownEvent && !_keyboardSpeedHeld) {
+        _keyboardSpeedHeld = true;
+        unawaited(_syncFlickPlaybackSpeed());
+        return KeyEventResult.handled;
+      }
+      if (event is KeyUpEvent && _keyboardSpeedHeld) {
+        _keyboardSpeedHeld = false;
+        unawaited(_syncFlickPlaybackSpeed());
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _syncFlickPlaybackSpeed() async {
+    final shouldBoost = _edgeSpeedHeld || _keyboardSpeedHeld;
+    if (shouldBoost == _speedBoosted) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    try {
+      await controller.setPlaybackSpeed(shouldBoost ? 2 : 1);
+      if (!mounted || !identical(controller, _controller)) return;
+      setState(() => _speedBoosted = shouldBoost);
+      if ((_edgeSpeedHeld || _keyboardSpeedHeld) != shouldBoost) {
+        unawaited(_syncFlickPlaybackSpeed());
+      }
+    } catch (error) {
+      if (mounted) _showMessage('Could not change playback speed: $error');
+    }
+  }
+
+  void _onEdgeSpeedChanged(bool isActive) {
+    _edgeSpeedHeld = isActive;
+    unawaited(_syncFlickPlaybackSpeed());
+  }
+
+  void _handleFlickTap() {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      unawaited(controller.pause());
+    } else {
+      unawaited(controller.play());
+    }
+  }
+
+  void _handleFlickDoubleTap() {
+    if (!_isLiked) unawaited(_toggleFlickLike());
+    _heartTimer?.cancel();
+    setState(() => _showHeart = true);
+    _heartTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) setState(() => _showHeart = false);
+    });
+  }
+
+  void _handlePinchOut() {
+    if (!widget.isActive) return;
+    setState(() => _controlsHidden = !_controlsHidden);
   }
 
   void _onFlickProgress() {
@@ -16525,6 +19657,8 @@ class _FlickPageState extends State<_FlickPage> {
   @override
   void dispose() {
     _heartTimer?.cancel();
+    _playerFocusNode.removeListener(_onPlayerFocusChanged);
+    _playerFocusNode.dispose();
     _blogSubscription?.cancel();
     _controller?.removeListener(_onFlickProgress);
     _controller?.dispose();
@@ -16588,251 +19722,318 @@ class _FlickPageState extends State<_FlickPage> {
           );
         }
         final controller = _controller!;
-        return GestureDetector(
-          onTap: () async {
-            if (controller.value.volume == 0) {
-              await controller.setVolume(1);
-            } else if (controller.value.isPlaying) {
-              await controller.pause();
-            } else {
-              await controller.play();
-            }
-            if (mounted) setState(() {});
-          },
-          onDoubleTap: () {
-            if (!_isLiked) _toggleFlickLike();
-            _heartTimer?.cancel();
-            setState(() => _showHeart = true);
-            _heartTimer = Timer(const Duration(milliseconds: 650), () {
-              if (mounted) setState(() => _showHeart = false);
-            });
-          },
-          child: ColoredBox(
-            color: Colors.black,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Center(
-                  child: AspectRatio(
-                    aspectRatio: controller.value.aspectRatio,
-                    child: VideoPlayer(controller),
-                  ),
-                ),
-                Positioned(
-                  top: MediaQuery.paddingOf(context).top + 12,
-                  right: 12,
-                  child: IconButton.filledTonal(
-                    onPressed: _toggleMute,
-                    tooltip: controller.value.volume == 0 ? 'Unmute' : 'Mute',
-                    icon: Icon(
-                      controller.value.volume == 0
-                          ? Icons.volume_off_rounded
-                          : Icons.volume_up_rounded,
-                    ),
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.black.withValues(alpha: .45),
-                      foregroundColor: Colors.white,
+        return Focus(
+          focusNode: _playerFocusNode,
+          onKeyEvent: _handlePlayerKeyEvent,
+          child: _FlicksGestureSurface(
+            onTap: _handleFlickTap,
+            onDoubleTap: _handleFlickDoubleTap,
+            onPinchOut: _handlePinchOut,
+            onPointerCountChanged: widget.onPinchChanged,
+            onEdgeSpeedChanged: _onEdgeSpeedChanged,
+            child: ColoredBox(
+              color: Colors.black,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Center(
+                    child: AspectRatio(
+                      aspectRatio: controller.value.aspectRatio,
+                      child: VideoPlayer(controller),
                     ),
                   ),
-                ),
-                Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 82, 38),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        InkWell(
-                          onTap: _openCreatorProfile,
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 20,
-                                child: Text(
-                                  widget.blog.author.isEmpty
-                                      ? 'V'
-                                      : widget.blog.author[0].toUpperCase(),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Flexible(
-                                child: Text(
-                                  '@${widget.blog.author}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black87,
-                                        blurRadius: 8,
+                  if (!_controlsHidden)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + 12,
+                      right: 12,
+                      child: IconButton.filledTonal(
+                        onPressed: _toggleMute,
+                        tooltip: controller.value.volume == 0
+                            ? 'Unmute'
+                            : 'Mute',
+                        icon: Icon(
+                          controller.value.volume == 0
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                        ),
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.black.withValues(alpha: .45),
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ),
+                  if (!_controlsHidden)
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 82, 46),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            InkWell(
+                              onTap: _openCreatorProfile,
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 20,
+                                    child: Text(
+                                      widget.blog.author.isEmpty
+                                          ? 'V'
+                                          : widget.blog.author[0].toUpperCase(),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      '@${widget.blog.author}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                        shadows: [
+                                          Shadow(
+                                            color: Colors.black87,
+                                            blurRadius: 8,
+                                          ),
+                                        ],
                                       ),
-                                    ],
+                                    ),
                                   ),
+                                  if (FirebaseAuth.instance.currentUser?.uid !=
+                                      widget.blog.authorUid)
+                                    TextButton(
+                                      onPressed: _toggleFollow,
+                                      child: Text(
+                                        _isFollowing ? 'Following' : 'Follow',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            InkWell(
+                              onTap: _showFlickDescription,
+                              child: Text(
+                                widget.blog.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  shadows: [
+                                    Shadow(
+                                      color: Colors.black87,
+                                      blurRadius: 8,
+                                    ),
+                                  ],
                                 ),
                               ),
-                              if (FirebaseAuth.instance.currentUser?.uid !=
-                                  widget.blog.authorUid)
-                                TextButton(
-                                  onPressed: _toggleFollow,
-                                  child: Text(
-                                    _isFollowing ? 'Following' : 'Follow',
+                            ),
+                            if (widget.blog.isDramaEpisode &&
+                                widget.blog.dramaPlaylistId != null &&
+                                widget.blog.episodeNumber != null) ...[
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.white,
+                                  backgroundColor: Colors.white.withValues(
+                                    alpha: .18,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
                                   ),
                                 ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        InkWell(
-                          onTap: _showFlickDescription,
-                          child: Text(
-                            widget.blog.title,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w800,
-                              shadows: [
-                                Shadow(color: Colors.black87, blurRadius: 8),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${widget.blog.category} • ${_formatFlickDate(widget.blog.date)}',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                            shadows: [
-                              Shadow(color: Colors.black87, blurRadius: 8),
-                            ],
-                          ),
-                        ),
-                        if (widget.blog.content.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          InkWell(
-                            onTap: _showFlickDescription,
-                            child: Text(
-                              widget.blog.content,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white70),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        InkWell(
-                          onTap: _openFlickAudio,
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.music_note_rounded,
-                                size: 16,
-                                color: Color(0xfff59e0b),
-                              ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: Text(
-                                  _audioLabel,
+                                onPressed: () => _openDramaPlaylistEpisode(
+                                  context,
+                                  widget.blog.dramaPlaylistId!,
+                                  episodeNumber: widget.blog.episodeNumber,
+                                ),
+                                icon: const Icon(
+                                  Icons.video_library_outlined,
+                                  size: 16,
+                                ),
+                                label: Text(
+                                  'Part ${widget.blog.episodeNumber} · ${widget.blog.dramaName ?? 'Flicks Drama'} — Watch Series',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                  ),
                                 ),
                               ),
                             ],
+                            const SizedBox(height: 4),
+                            Text(
+                              '${widget.blog.category} • ${_formatFlickDate(widget.blog.date)}',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                shadows: [
+                                  Shadow(color: Colors.black87, blurRadius: 8),
+                                ],
+                              ),
+                            ),
+                            if (widget.blog.content.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              InkWell(
+                                onTap: _showFlickDescription,
+                                child: Text(
+                                  widget.blog.content,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 8),
+                            InkWell(
+                              onTap: _openFlickAudio,
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.music_note_rounded,
+                                    size: 16,
+                                    color: Color(0xfff59e0b),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      _audioLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (!_controlsHidden)
+                    Positioned(
+                      top: MediaQuery.sizeOf(context).height * .2,
+                      right: 6,
+                      bottom: MediaQuery.sizeOf(context).height * .14,
+                      width: 64,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            _flickAction(
+                              icon: _isLiked
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              label: '$_likesCount',
+                              color: _isLiked
+                                  ? const Color(0xffff0050)
+                                  : Colors.white,
+                              onPressed: _toggleFlickLike,
+                            ),
+                            _flickAction(
+                              icon: Icons.mode_comment_outlined,
+                              label: '$_commentsCount',
+                              onPressed: _openFlickComments,
+                            ),
+                            _flickAction(
+                              icon: Icons.share_outlined,
+                              label: 'Share',
+                              onPressed: _copyFlickLink,
+                            ),
+                            _flickAction(
+                              icon: Icons.playlist_add_rounded,
+                              label: 'Playlist',
+                              onPressed: _saveFlickToPlaylist,
+                            ),
+                            _flickAction(
+                              icon: Icons.send_rounded,
+                              label: 'Send',
+                              onPressed: _sendFlick,
+                            ),
+                            _flickAction(
+                              icon: Icons.flag_outlined,
+                              label: 'Report',
+                              onPressed: _reportFlick,
+                            ),
+                            _flickAction(
+                              icon: _isSaved
+                                  ? Icons.bookmark_rounded
+                                  : Icons.bookmark_border_rounded,
+                              label: 'Save',
+                              onPressed: _toggleFlickSave,
+                            ),
+                            _flickAction(
+                              icon: Icons.visibility_outlined,
+                              label: '$_viewsCount',
+                              onPressed: () {},
+                            ),
+                            _flickAction(
+                              icon: Icons.more_horiz_rounded,
+                              label: 'More',
+                              onPressed: _showFlickMore,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (!_controlsHidden)
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      bottom: 10,
+                      child: VideoProgressIndicator(
+                        controller,
+                        allowScrubbing: true,
+                        colors: const VideoProgressColors(
+                          playedColor: Color(0xffff0050),
+                          bufferedColor: Colors.white38,
+                          backgroundColor: Colors.white24,
+                        ),
+                      ),
+                    ),
+                  if (_showHeart)
+                    const Center(
+                      child: Icon(
+                        Icons.favorite_rounded,
+                        color: Color(0xffff0050),
+                        size: 94,
+                      ),
+                    ),
+                  if (!controller.value.isPlaying && !_controlsHidden)
+                    const Center(
+                      child: Icon(
+                        Icons.play_circle_fill_rounded,
+                        size: 76,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  if (_speedBoosted)
+                    Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .72),
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 10,
+                          ),
+                          child: Text(
+                            '2×',
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
-                ),
-                Positioned(
-                  top: MediaQuery.sizeOf(context).height * .2,
-                  right: 6,
-                  bottom: MediaQuery.sizeOf(context).height * .14,
-                  width: 64,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: [
-                        _flickAction(
-                          icon: _isLiked
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          label: '$_likesCount',
-                          color: _isLiked
-                              ? const Color(0xffff0050)
-                              : Colors.white,
-                          onPressed: _toggleFlickLike,
-                        ),
-                        _flickAction(
-                          icon: Icons.mode_comment_outlined,
-                          label: '$_commentsCount',
-                          onPressed: _openFlickComments,
-                        ),
-                        _flickAction(
-                          icon: Icons.share_outlined,
-                          label: 'Share',
-                          onPressed: _copyFlickLink,
-                        ),
-                        _flickAction(
-                          icon: Icons.playlist_add_rounded,
-                          label: 'Playlist',
-                          onPressed: _saveFlickToPlaylist,
-                        ),
-                        _flickAction(
-                          icon: Icons.send_rounded,
-                          label: 'Send',
-                          onPressed: _sendFlick,
-                        ),
-                        _flickAction(
-                          icon: Icons.flag_outlined,
-                          label: 'Report',
-                          onPressed: _reportFlick,
-                        ),
-                        _flickAction(
-                          icon: _isSaved
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
-                          label: 'Save',
-                          onPressed: _toggleFlickSave,
-                        ),
-                        _flickAction(
-                          icon: Icons.visibility_outlined,
-                          label: '$_viewsCount',
-                          onPressed: () {},
-                        ),
-                        _flickAction(
-                          icon: Icons.more_horiz_rounded,
-                          label: 'More',
-                          onPressed: _showFlickMore,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (_showHeart)
-                  const Center(
-                    child: Icon(
-                      Icons.favorite_rounded,
-                      color: Color(0xffff0050),
-                      size: 94,
-                    ),
-                  ),
-                if (!controller.value.isPlaying)
-                  const Center(
-                    child: Icon(
-                      Icons.play_circle_fill_rounded,
-                      size: 76,
-                      color: Colors.white70,
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         );

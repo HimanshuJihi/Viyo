@@ -30,6 +30,10 @@
         .admin-user-search-suggestions { position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 20; max-height: 280px; overflow-y: auto; padding: 5px; background: #20242a; border: 1px solid #555; border-radius: 7px; box-shadow: 0 8px 20px rgba(0,0,0,.4); }
         .admin-user-search-suggestion { display: block; width: 100%; padding: 9px 10px; text-align: left; color: #eee; background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
         .admin-user-search-suggestion:hover, .admin-user-search-suggestion:focus-visible { background: rgba(135,206,235,.15); outline: none; }
+        .admin-activity-table-wrap { overflow-x: auto; }
+        .admin-activity-table { width: 100%; border-collapse: collapse; text-align: left; min-width: 680px; }
+        .admin-activity-table th, .admin-activity-table td { padding: 10px; border-bottom: 1px solid rgba(255,255,255,.1); vertical-align: top; }
+        .admin-activity-table th { color: #aaa; font-size: .82rem; text-transform: uppercase; }
         @keyframes admin-theme-menu-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
         body.aurora-mode { background: radial-gradient(circle at top right, #075985, #042f35 48%, #06151d); color: #ccfbf1; }
         body.forest-mode { background: radial-gradient(circle at top left, #365314, #14251a 52%, #07110c); color: #ecfccb; }
@@ -98,6 +102,7 @@
             <button id="tab-users" class="admin-tab-btn"><i data-lucide="users"></i> Users</button>
             <button id="tab-feedback" class="admin-tab-btn"><i data-lucide="message-square"></i> Feedback</button>
             <button id="tab-team" class="admin-tab-btn"><i data-lucide="user-cog"></i> Team</button>
+            <button id="tab-activity" class="admin-tab-btn" style="display: none;"><i data-lucide="activity"></i> Activity</button>
         </div>
 
         <div id="admin-content" style="display: none;">
@@ -455,10 +460,38 @@
 
                 <div class="report-card" style="border-color: #f59e0b;">
                     <h3>Existing Team Members</h3>
+                    <p style="color: #aaa; font-size: 0.9rem;">After this security update, review and save each existing member's permissions here once. Team members must sign in again after their access is updated.</p>
                     <button class="btn btn-secondary" onclick="window.loadTeamMembers()" style="margin-bottom: 15px;"><i data-lucide="refresh-cw"></i> Refresh List</button>
                     <div id="existing-team-members-list" class="scrollable-list">
                         <p>Click refresh to load existing team members...</p>
                     </div>
+                </div>
+            </div>
+
+            <div id="section-activity" style="display: none;">
+                <h2>Team Activity</h2>
+                <div class="report-card">
+                    <p style="color: #aaa; margin-top: 0;">Review sign-ins, estimated active time, and changes made through this admin panel. Active time is approximate and excludes idle periods; actions outside this panel are not included. The action history is operational, not a tamper-proof forensic record.</p>
+                    <div style="display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-bottom: 15px;">
+                        <label>From<br><input id="activity-start-date" type="date"></label>
+                        <label>To<br><input id="activity-end-date" type="date"></label>
+                        <label>Team member<br><select id="activity-member-filter" style="min-width: 220px; padding: 9px; border-radius: 4px; background: #333; color: white; border: 1px solid #555;"><option value="">All team members</option></select></label>
+                        <button id="activity-refresh" class="btn btn-secondary" type="button"><i data-lucide="refresh-cw"></i> Refresh</button>
+                    </div>
+                    <p id="activity-status" role="status" style="color: #aaa;">Choose a date range and refresh to load activity.</p>
+                    <div class="stats-grid" style="margin-bottom: 20px;">
+                        <div class="stat-card"><h3>Active Time</h3><p id="activity-total-time" style="color: #10b981;">0m</p></div>
+                        <div class="stat-card"><h3>People Active</h3><p id="activity-active-members" style="color: #87ceeb;">0</p></div>
+                        <div class="stat-card"><h3>Admin Changes</h3><p id="activity-event-count" style="color: #a855f7;">0</p></div>
+                    </div>
+                </div>
+                <div class="report-card">
+                    <h3>Sign-ins and Sessions</h3>
+                    <div id="activity-sessions" class="admin-activity-table-wrap">No session data loaded.</div>
+                </div>
+                <div class="report-card">
+                    <h3>Admin-panel Changes</h3>
+                    <div id="activity-events" class="admin-activity-table-wrap">No action data loaded.</div>
                 </div>
             </div>
 
@@ -483,9 +516,10 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
         import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-analytics.js";
-        import { getFirestore, collection, getDocs, doc, getDoc, deleteDoc, updateDoc, setDoc, query, where, addDoc, orderBy, limit, startAfter, writeBatch, increment, getCountFromServer, deleteField } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, getDocs, doc, getDoc, deleteDoc as firestoreDeleteDoc, updateDoc as firestoreUpdateDoc, setDoc as firestoreSetDoc, query, where, addDoc as firestoreAddDoc, orderBy, limit, startAfter, writeBatch as firestoreWriteBatch, increment, getCountFromServer, deleteField, Timestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getStorage, ref, deleteObject } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
+        import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-functions.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyCG0Cc7zoNj8yP_QEmU873KpAWtAPmiI5Y",
@@ -523,7 +557,229 @@
         const db = getFirestore(app);
         const auth = getAuth(app);
         const storage = getStorage(app);
+        const functions = getFunctions(app);
+        const ensureSuperadminClaims = httpsCallable(functions, 'ensureSuperadminClaims');
+        const setTeamMemberPermissionsCallable = httpsCallable(functions, 'setTeamMemberPermissions');
+        const startAdminSessionCallable = httpsCallable(functions, 'startAdminSession');
+        const heartbeatAdminSessionCallable = httpsCallable(functions, 'heartbeatAdminSession');
+        const endAdminSessionCallable = httpsCallable(functions, 'endAdminSession');
+        const recordAdminActivityCallable = httpsCallable(functions, 'recordAdminActivity');
         const googleProvider = new GoogleAuthProvider();
+
+        function changedFieldNames(data) {
+            if (data && typeof data === 'object' && !Array.isArray(data)) {
+                return Object.keys(data);
+            }
+            return [];
+        }
+
+        async function recordSuccessfulAdminWrite(activity) {
+            try {
+                await recordAdminActivityCallable(activity);
+            } catch (error) {
+                console.error('Could not record a completed admin change:', error);
+                showToast('Change saved, but its activity could not be recorded.', 'error');
+            }
+        }
+
+        async function updateDoc(reference, ...args) {
+            const result = await firestoreUpdateDoc(reference, ...args);
+            await recordSuccessfulAdminWrite({
+                operation: 'update',
+                targetPath: reference.path,
+                changedFields: changedFieldNames(args[0]),
+            });
+            return result;
+        }
+
+        async function setDoc(reference, data, options) {
+            const result = options === undefined
+                ? await firestoreSetDoc(reference, data)
+                : await firestoreSetDoc(reference, data, options);
+            await recordSuccessfulAdminWrite({
+                operation: 'set',
+                targetPath: reference.path,
+                changedFields: changedFieldNames(data),
+            });
+            return result;
+        }
+
+        async function addDoc(collectionReference, data) {
+            const result = await firestoreAddDoc(collectionReference, data);
+            await recordSuccessfulAdminWrite({
+                operation: 'create',
+                targetPath: result.path,
+                changedFields: changedFieldNames(data),
+            });
+            return result;
+        }
+
+        async function deleteDoc(reference) {
+            const result = await firestoreDeleteDoc(reference);
+            await recordSuccessfulAdminWrite({
+                operation: 'delete',
+                targetPath: reference.path,
+                changedFields: [],
+            });
+            return result;
+        }
+
+        function writeBatch(database) {
+            const batch = firestoreWriteBatch(database);
+            const operations = [];
+            const trackedBatch = {
+                set(reference, data, options) {
+                    if (options === undefined) {
+                        batch.set(reference, data);
+                    } else {
+                        batch.set(reference, data, options);
+                    }
+                    operations.push({
+                        operation: 'set',
+                        targetPath: reference.path,
+                        changedFields: changedFieldNames(data),
+                    });
+                    return trackedBatch;
+                },
+                update(reference, data, ...args) {
+                    batch.update(reference, data, ...args);
+                    operations.push({
+                        operation: 'update',
+                        targetPath: reference.path,
+                        changedFields: changedFieldNames(data),
+                    });
+                    return trackedBatch;
+                },
+                delete(reference) {
+                    batch.delete(reference);
+                    operations.push({
+                        operation: 'delete',
+                        targetPath: reference.path,
+                        changedFields: [],
+                    });
+                    return trackedBatch;
+                },
+                async commit() {
+                    const result = await batch.commit();
+                    await recordSuccessfulAdminWrite({
+                        operation: 'batch',
+                        operations: operations.slice(0, 50),
+                        targetCount: operations.length,
+                    });
+                    return result;
+                },
+            };
+            return trackedBatch;
+        }
+
+        let adminSessionId = null;
+        let adminSessionUid = null;
+        let adminSessionHeartbeatTimer = null;
+        let lastAdminInteractionAt = Date.now();
+        let adminTrackingErrorShown = false;
+        const ADMIN_SESSION_STORAGE_PREFIX = 'viyou.admin-session.';
+        const ADMIN_INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
+
+        function markAdminInteraction() {
+            lastAdminInteractionAt = Date.now();
+        }
+
+        ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach(eventName => {
+            document.addEventListener(eventName, markAdminInteraction, { passive: true });
+        });
+        window.addEventListener('focus', markAdminInteraction);
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                sendAdminSessionHeartbeat();
+            }
+        });
+
+        function isAdminSessionActive() {
+            return document.visibilityState === 'visible' &&
+                document.hasFocus() &&
+                Date.now() - lastAdminInteractionAt < ADMIN_INACTIVITY_TIMEOUT_MS;
+        }
+
+        function reportAdminTrackingError(error) {
+            console.error('Admin activity session tracking failed:', error);
+            if (!adminTrackingErrorShown) {
+                showToast('Activity tracking is temporarily unavailable.', 'error');
+                adminTrackingErrorShown = true;
+            }
+        }
+
+        async function sendAdminSessionHeartbeat() {
+            if (!adminSessionId || !adminSessionUid || auth.currentUser?.uid !== adminSessionUid) return;
+            try {
+                await heartbeatAdminSessionCallable({
+                    sessionId: adminSessionId,
+                    active: isAdminSessionActive(),
+                });
+            } catch (error) {
+                reportAdminTrackingError(error);
+            }
+        }
+
+        async function startAdminActivityTracking(user) {
+            adminSessionUid = user.uid;
+            adminSessionId = null;
+            lastAdminInteractionAt = Date.now();
+            const storageKey = `${ADMIN_SESSION_STORAGE_PREFIX}${user.uid}`;
+            const previousSessionId = localStorage.getItem(storageKey);
+            const result = await startAdminSessionCallable({
+                sessionId: previousSessionId,
+            });
+            adminSessionId = result.data.sessionId;
+            localStorage.setItem(storageKey, adminSessionId);
+            adminTrackingErrorShown = false;
+
+            scheduleAdminSessionHeartbeat(user);
+        }
+
+        function scheduleAdminSessionHeartbeat(user) {
+            if (adminSessionHeartbeatTimer) {
+                clearInterval(adminSessionHeartbeatTimer);
+            }
+            adminSessionHeartbeatTimer = setInterval(async () => {
+                if (!adminSessionId && auth.currentUser?.uid === user.uid) {
+                    try {
+                        await startAdminActivityTracking(user);
+                    } catch (error) {
+                        reportAdminTrackingError(error);
+                        scheduleAdminSessionHeartbeat(user);
+                    }
+                    return;
+                }
+                await sendAdminSessionHeartbeat();
+            }, 60 * 1000);
+        }
+
+        async function signOutAdmin() {
+            const user = auth.currentUser;
+            if (user) {
+                const storageKey = `${ADMIN_SESSION_STORAGE_PREFIX}${user.uid}`;
+                const sessionId = adminSessionUid === user.uid
+                    ? adminSessionId
+                    : localStorage.getItem(storageKey);
+                if (sessionId) {
+                    try {
+                        await endAdminSessionCallable({ sessionId, reason: 'logout' });
+                    } catch (error) {
+                        reportAdminTrackingError(error);
+                    } finally {
+                        localStorage.removeItem(storageKey);
+                    }
+                }
+            }
+            if (adminSessionHeartbeatTimer) {
+                clearInterval(adminSessionHeartbeatTimer);
+                adminSessionHeartbeatTimer = null;
+            }
+            adminSessionId = null;
+            adminSessionUid = null;
+            await signOut(auth);
+        }
 
         const adminThemeToggle = document.getElementById('admin-theme-toggle');
         const adminThemeMenu = document.getElementById('admin-theme-menu');
@@ -593,11 +849,17 @@
             }
         });
 
-        signOutButton.addEventListener('click', () => signOut(auth));
+        signOutButton.addEventListener('click', async () => {
+            try {
+                await signOutAdmin();
+            } catch (error) {
+                authError.textContent = error.message;
+            }
+        });
         adminHeaderSignOutButton.addEventListener('click', async () => {
             adminHeaderSignOutButton.disabled = true;
             try {
-                await signOut(auth);
+                await signOutAdmin();
             } catch (error) {
                 authError.textContent = error.message;
             } finally {
@@ -627,6 +889,8 @@
         const sectionFeedback = document.getElementById('section-feedback');
         const tabAudienceAnalytics = document.getElementById('tab-audience-analytics');
         const sectionAudienceAnalytics = document.getElementById('section-audience-analytics');
+        const tabActivity = document.getElementById('tab-activity');
+        const sectionActivity = document.getElementById('section-activity');
 
         window.adminIsSuperAdmin = false;
         window.adminPermissions = {};
@@ -897,6 +1161,244 @@
             tabAudienceAnalytics.classList.add('active');
             sectionAudienceAnalytics.style.display = 'block';
             window.loadAudienceWatchAnalytics();
+        });
+
+        let adminActivityLoadId = 0;
+        let adminActivityData = { sessions: [], daily: [], events: [] };
+        const activityStartDate = document.getElementById('activity-start-date');
+        const activityEndDate = document.getElementById('activity-end-date');
+        const activityMemberFilter = document.getElementById('activity-member-filter');
+        const activityStatus = document.getElementById('activity-status');
+
+        function getIndiaDateKey(date = new Date()) {
+            return new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Asia/Kolkata',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit',
+            }).format(date);
+        }
+
+        function formatAdminActivityTime(seconds) {
+            const totalMinutes = Math.floor(Math.max(0, seconds) / 60);
+            const hours = Math.floor(totalMinutes / 60);
+            const minutes = totalMinutes % 60;
+            return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+        }
+
+        function formatAdminActivityTimestamp(timestamp) {
+            if (!timestamp?.toDate) return '—';
+            return new Intl.DateTimeFormat('en-IN', {
+                timeZone: 'Asia/Kolkata',
+                dateStyle: 'medium',
+                timeStyle: 'short',
+            }).format(timestamp.toDate());
+        }
+
+        function createActivityTable(headers, rows, emptyMessage) {
+            const container = document.createElement('div');
+            container.className = 'admin-activity-table-wrap';
+            if (!rows.length) {
+                container.textContent = emptyMessage;
+                return container;
+            }
+            const table = document.createElement('table');
+            table.className = 'admin-activity-table';
+            const thead = document.createElement('thead');
+            const headerRow = document.createElement('tr');
+            headers.forEach(label => {
+                const cell = document.createElement('th');
+                cell.textContent = label;
+                headerRow.appendChild(cell);
+            });
+            thead.appendChild(headerRow);
+            table.appendChild(thead);
+            const tbody = document.createElement('tbody');
+            rows.forEach(values => {
+                const row = document.createElement('tr');
+                values.forEach(value => {
+                    const cell = document.createElement('td');
+                    cell.textContent = value == null ? '' : String(value);
+                    row.appendChild(cell);
+                });
+                tbody.appendChild(row);
+            });
+            table.appendChild(tbody);
+            container.appendChild(table);
+            return container;
+        }
+
+        function renderAdminActivityDashboard() {
+            const selectedUid = activityMemberFilter.value;
+            const dailyRows = adminActivityData.daily.filter(row => !selectedUid || row.uid === selectedUid);
+            const activeSeconds = dailyRows.reduce((total, row) => total + (Number(row.activeSeconds) || 0), 0);
+            const activeUids = new Set(dailyRows.filter(row => Number(row.activeSeconds) > 0).map(row => row.uid));
+            const visibleEvents = adminActivityData.events.filter(row => !selectedUid || row.actorUid === selectedUid);
+            const visibleSessions = adminActivityData.sessions.filter(row => !selectedUid || row.uid === selectedUid);
+            const changedRecordCount = visibleEvents.reduce(
+                (total, event) => total + (Number(event.data.targetCount) || 1),
+                0,
+            );
+            document.getElementById('activity-total-time').textContent = formatAdminActivityTime(activeSeconds);
+            document.getElementById('activity-active-members').textContent = String(activeUids.size);
+            document.getElementById('activity-event-count').textContent = changedRecordCount.toLocaleString();
+
+            const now = Date.now();
+            const sessionRows = visibleSessions.map(session => {
+                const data = session.data;
+                const lastHeartbeatMs = data.lastHeartbeatAt?.toMillis?.() || 0;
+                let status = 'Active';
+                if (data.endedAt) {
+                    status = data.endReason === 'logout'
+                        ? 'Logged out'
+                        : data.endReason === 'role_changed'
+                            ? 'Access changed (estimated)'
+                            : 'Disconnected (estimated)';
+                } else if (now - lastHeartbeatMs > 2 * 60 * 1000) {
+                    status = 'Disconnected (estimated)';
+                }
+                return [
+                    data.displayName || data.email || data.uid,
+                    data.role === 'superadmin' ? 'Superadmin' : 'Team member',
+                    formatAdminActivityTimestamp(data.startedAt),
+                    data.endedAt ? formatAdminActivityTimestamp(data.endedAt) : '—',
+                    status,
+                    formatAdminActivityTime(Number(data.activeSeconds) || 0),
+                ];
+            });
+            const sessionsContainer = document.getElementById('activity-sessions');
+            const sessionsTable = createActivityTable(
+                ['Member', 'Role', 'Signed in', 'Signed out', 'Status', 'Active time'],
+                sessionRows,
+                'No sessions found for this date range.',
+            );
+            sessionsContainer.replaceChildren(...sessionsTable.childNodes);
+
+            const eventRows = visibleEvents.map(event => {
+                const data = event.data;
+                const targetSummary = (data.targets || []).map(target =>
+                    `${target.operation} ${target.targetPath}${target.changedFields?.length ? ` · ${target.changedFields.join(', ')}` : ''}`,
+                ).join(' | ');
+                return [
+                    data.actorName || data.actorEmail || data.actorUid,
+                    data.actorRole === 'superadmin' ? 'Superadmin' : 'Team member',
+                    formatAdminActivityTimestamp(data.createdAt),
+                    data.operation === 'batch' ? `Batch (${data.targetCount})` : data.operation,
+                    targetSummary || '—',
+                ];
+            });
+            const eventsContainer = document.getElementById('activity-events');
+            const eventsTable = createActivityTable(
+                ['Member', 'Role', 'Time', 'Action', 'Changed records / fields'],
+                eventRows,
+                'No admin-panel changes found for this date range.',
+            );
+            eventsContainer.replaceChildren(...eventsTable.childNodes);
+        }
+
+        window.loadAdminActivity = async () => {
+            const startDate = activityStartDate.value;
+            const endDate = activityEndDate.value;
+            if (!startDate || !endDate || startDate > endDate) {
+                activityStatus.textContent = 'Select a valid start and end date.';
+                return;
+            }
+            const startMs = Date.parse(`${startDate}T00:00:00+05:30`);
+            const endMs = Date.parse(`${endDate}T00:00:00+05:30`) + 24 * 60 * 60 * 1000;
+            if ((endMs - startMs) / (24 * 60 * 60 * 1000) > 31) {
+                activityStatus.textContent = 'Choose a date range of 31 days or less.';
+                return;
+            }
+            const requestId = ++adminActivityLoadId;
+            activityStatus.textContent = 'Loading team activity…';
+            document.getElementById('activity-refresh').disabled = true;
+            try {
+                const startTimestamp = Timestamp.fromDate(new Date(startMs));
+                const endTimestamp = Timestamp.fromDate(new Date(endMs));
+                const [startedSessionsSnapshot, activeSessionsSnapshot, dailySnapshot, eventsSnapshot] = await Promise.all([
+                    getDocs(query(
+                        collection(db, 'adminSessions'),
+                        where('startedAt', '>=', startTimestamp),
+                        where('startedAt', '<', endTimestamp),
+                        orderBy('startedAt', 'desc'),
+                        limit(250),
+                    )),
+                    getDocs(query(
+                        collection(db, 'adminSessions'),
+                        where('lastHeartbeatAt', '>=', startTimestamp),
+                        where('lastHeartbeatAt', '<', endTimestamp),
+                        orderBy('lastHeartbeatAt', 'desc'),
+                        limit(250),
+                    )),
+                    getDocs(query(
+                        collection(db, 'adminDailyActivity'),
+                        where('dayKey', '>=', startDate),
+                        where('dayKey', '<=', endDate),
+                        limit(1000),
+                    )),
+                    getDocs(query(
+                        collection(db, 'adminActivityEvents'),
+                        where('createdAt', '>=', startTimestamp),
+                        where('createdAt', '<', endTimestamp),
+                        orderBy('createdAt', 'desc'),
+                        limit(250),
+                    )),
+                ]);
+                if (requestId !== adminActivityLoadId) return;
+                const sessionsById = new Map();
+                [...startedSessionsSnapshot.docs, ...activeSessionsSnapshot.docs].forEach(snapshot => {
+                    sessionsById.set(snapshot.id, { id: snapshot.id, data: snapshot.data() });
+                });
+                const sessions = [...sessionsById.values()]
+                    .sort((a, b) => (b.data.startedAt?.toMillis?.() || 0) - (a.data.startedAt?.toMillis?.() || 0))
+                    .slice(0, 250);
+                adminActivityData = {
+                    sessions,
+                    daily: dailySnapshot.docs.map(snapshot => snapshot.data()),
+                    events: eventsSnapshot.docs.map(snapshot => ({ id: snapshot.id, data: snapshot.data() })),
+                };
+                const memberMap = new Map();
+                adminActivityData.sessions.forEach(({ data }) => {
+                    if (data.uid) memberMap.set(data.uid, data.displayName || data.email || data.uid);
+                });
+                adminActivityData.events.forEach(({ data }) => {
+                    if (data.actorUid) memberMap.set(data.actorUid, data.actorName || data.actorEmail || data.actorUid);
+                });
+                adminActivityData.daily.forEach(data => {
+                    if (data.uid && !memberMap.has(data.uid)) memberMap.set(data.uid, data.uid);
+                });
+                const selectedUid = activityMemberFilter.value;
+                activityMemberFilter.replaceChildren(new Option('All team members', ''));
+                [...memberMap.entries()]
+                    .sort((a, b) => a[1].localeCompare(b[1]))
+                    .forEach(([uid, label]) => activityMemberFilter.add(new Option(label, uid)));
+                if (memberMap.has(selectedUid)) activityMemberFilter.value = selectedUid;
+                renderAdminActivityDashboard();
+                activityStatus.textContent = `Loaded ${adminActivityData.sessions.length} sessions, ${adminActivityData.events.length} action events, and ${adminActivityData.daily.length} daily summaries. Session and change lists show up to 250 records each.`;
+            } catch (error) {
+                console.error('Unable to load admin activity:', error);
+                activityStatus.textContent = 'Could not load team activity. Check access and try again.';
+                showToast('Could not load team activity.', 'error');
+            } finally {
+                if (requestId === adminActivityLoadId) {
+                    document.getElementById('activity-refresh').disabled = false;
+                }
+            }
+        };
+
+        activityStartDate.value = getIndiaDateKey();
+        activityEndDate.value = getIndiaDateKey();
+        document.getElementById('activity-refresh').addEventListener('click', window.loadAdminActivity);
+        activityMemberFilter.addEventListener('change', renderAdminActivityDashboard);
+        tabActivity.addEventListener('click', () => {
+            if (!window.adminIsSuperAdmin) return;
+            document.querySelectorAll('.admin-tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('#admin-content > div').forEach(section => {
+                section.style.display = 'none';
+            });
+            tabActivity.classList.add('active');
+            sectionActivity.style.display = 'block';
+            window.loadAdminActivity();
         });
 
         let audienceAnalyticsLoading = false;
@@ -1182,33 +1684,34 @@
                 let isTeamMember = false;
                 let permissions = {};
                 
-                if (user.emailVerified && user.email && adminEmails.includes(user.email.toLowerCase())) {
-                    isSuperAdmin = true;
-                    isAbsoluteSuperAdmin = true;
-                }
-
-                if (!isSuperAdmin) {
-                    try {
-                        const userDoc = await getDoc(doc(db, "users", user.uid));
-                        if (userDoc.exists()) {
-                            const userData = userDoc.data();
-                            permissions = userData.adminPermissions || {};
-                            isTeamMember = userData.isTeamMember === true || userData.adminPermissions != null;
-                        }
-                    } catch (e) {
-                        console.error("Error loading admin permissions:", e);
-                        adminContent.style.display = 'none';
-                        adminTabs.style.display = 'none';
-                        authMessage.style.display = 'block';
-                        authStatus.textContent = 'Unable to verify admin access. Please try again.';
-                        loginForm.style.display = 'none';
-                        googleLoginButton.style.display = 'none';
-                        signOutButton.style.display = 'inline-block';
-                        return;
+                try {
+                    if (user.emailVerified && user.email && adminEmails.includes(user.email.toLowerCase())) {
+                        await ensureSuperadminClaims({});
+                        await user.getIdToken(true);
+                        isAbsoluteSuperAdmin = true;
                     }
+                    const tokenResult = await user.getIdTokenResult(true);
+                    isSuperAdmin = tokenResult.claims.superAdmin === true;
+                    isTeamMember = tokenResult.claims.teamMember === true;
+                    permissions = tokenResult.claims.teamPermissions || {};
+                } catch (error) {
+                    console.error("Error verifying admin claims:", error);
+                    adminContent.style.display = 'none';
+                    adminTabs.style.display = 'none';
+                    authMessage.style.display = 'block';
+                    authStatus.textContent = 'Unable to verify admin access. Please try again.';
+                    loginForm.style.display = 'none';
+                    googleLoginButton.style.display = 'none';
+                    signOutButton.style.display = 'inline-block';
+                    return;
                 }
 
                 if (isSuperAdmin || isTeamMember) {
+                    try {
+                        await startAdminActivityTracking(user);
+                    } catch (error) {
+                        reportAdminTrackingError(error);
+                    }
                     window.adminIsSuperAdmin = isSuperAdmin;
                     window.adminPermissions = permissions;
 
@@ -1229,6 +1732,7 @@
                         document.getElementById('tab-users').style.display = 'block';
                         document.getElementById('tab-team').style.display = 'block';
                         document.getElementById('tab-feedback').style.display = 'block';
+                        tabActivity.style.display = 'block';
                         
                         if (isAbsoluteSuperAdmin) {
                             if (document.getElementById('tab-payment-settings')) document.getElementById('tab-payment-settings').style.display = 'block';
@@ -1248,6 +1752,8 @@
                         if (!permissions.canAccessFeedbacks) { document.getElementById('tab-feedback').remove(); sectionFeedback.remove(); }
                         document.getElementById('tab-team').remove();
                         sectionTeam.remove();
+                        tabActivity.remove();
+                        sectionActivity.remove();
                         if (document.getElementById('tab-payment-settings')) document.getElementById('tab-payment-settings').remove();
                         if (document.getElementById('section-payment-settings')) document.getElementById('section-payment-settings').remove();
 
@@ -1277,6 +1783,22 @@
 
                     if (isSuperAdmin) loadReports();
                 } else {
+                    const storageKey = `${ADMIN_SESSION_STORAGE_PREFIX}${user.uid}`;
+                    const sessionId = adminSessionUid === user.uid
+                        ? adminSessionId
+                        : localStorage.getItem(storageKey);
+                    if (sessionId) {
+                        try {
+                            await endAdminSessionCallable({
+                                sessionId,
+                                reason: 'access_revoked',
+                            });
+                        } catch (error) {
+                            reportAdminTrackingError(error);
+                        } finally {
+                            localStorage.removeItem(storageKey);
+                        }
+                    }
                     adminHeaderSignOutButton.style.display = 'none';
                     authMessage.style.display = 'block';
                     authStatus.textContent = 'This account does not have admin access.';
@@ -1285,6 +1807,17 @@
                     signOutButton.style.display = 'inline-block';
                 }
             } else {
+                if (adminSessionHeartbeatTimer) {
+                    clearInterval(adminSessionHeartbeatTimer);
+                    adminSessionHeartbeatTimer = null;
+                }
+                if (adminSessionUid) {
+                    localStorage.removeItem(
+                        `${ADMIN_SESSION_STORAGE_PREFIX}${adminSessionUid}`,
+                    );
+                }
+                adminSessionId = null;
+                adminSessionUid = null;
                 adminHeaderSignOutButton.style.display = 'none';
                 adminContent.style.display = 'none';
                 adminTabs.style.display = 'none';
@@ -1452,19 +1985,20 @@
                 canAccessVast: document.getElementById('perm-vast').checked,
                 canAccessPromotions: document.getElementById('perm-promotions').checked,
                 canAccessUsers: document.getElementById('perm-users').checked,
-                canAccessFeedbacks: document.getElementById('perm-feedbacks').checked,
-                isSuperAdmin: false
+                canAccessFeedbacks: document.getElementById('perm-feedbacks').checked
             };
 
-            const hasAnyPermission = Object.values(perms).some(v => v === true);
-
             try {
-                if (hasAnyPermission) {
-                    await updateDoc(doc(db, "users", currentEditingTeamMemberUid), { adminPermissions: perms, isTeamMember: true });
-                    showToast("Team member permissions updated successfully.");
+                const result = await setTeamMemberPermissionsCallable({
+                    uid: currentEditingTeamMemberUid,
+                    permissions: perms,
+                });
+                if (!result.data.auditRecorded) {
+                    showToast("Permissions changed, but the activity entry could not be recorded.", "error");
                 } else {
-                    await updateDoc(doc(db, "users", currentEditingTeamMemberUid), { adminPermissions: deleteField(), isTeamMember: deleteField() });
-                    showToast("Team member removed from team (no permissions).");
+                    showToast(result.data.teamMember
+                        ? "Team member permissions updated. Ask them to sign in again to refresh access."
+                        : "Team member access removed.");
                 }
                 
                 document.getElementById('team-member-permissions-card').style.display = 'none';

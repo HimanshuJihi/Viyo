@@ -76,7 +76,7 @@
             background: linear-gradient(rgba(0,0,0,0.8), transparent);
             pointer-events: none;
         }
-        .navbar a, .navbar span, .navbar .theme-dropdown-container { pointer-events: auto; }
+        .navbar a, .navbar span, .navbar .theme-dropdown-container, .navbar .flicks-mode-tabs { pointer-events: auto; }
         .navbar a {
             color: white; text-decoration: none; display: flex; align-items: center; justify-content: center;
             background: rgba(0,0,0,0.5); border-radius: 50%; padding: 8px; transition: background 0.2s;
@@ -460,6 +460,7 @@
     <link rel="stylesheet" href="https://cdn.fluidplayer.com/v3/current/fluidplayer.min.css" type="text/css" media="print" onload="this.media='all'"/>
     <script src="https://cdn.fluidplayer.com/v3/current/fluidplayer.min.js" defer></script>
     <link rel="stylesheet" href="assets/css/flicks.css">
+    <link rel="stylesheet" href="assets/css/flicks-drama-interactive.css">
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4993635171115303"
      crossorigin="anonymous"></script>
 </head>
@@ -467,6 +468,10 @@
     <div class="navbar">
         <a href="#" onclick="event.preventDefault(); if (document.referrer && document.referrer.includes(window.location.hostname) && !document.referrer.includes('flicks.html')) { window.history.back(); } else { window.location.href='index.html'; }"><i data-lucide="arrow-left"></i></a>
         <span>Flicks</span>
+        <div class="flicks-mode-tabs" role="tablist" aria-label="Flicks categories">
+            <button type="button" id="flicks-tab-short" class="flicks-mode-tab active" role="tab" aria-selected="true" onclick="window.switchFlicksMode('flicks')">Flicks</button>
+            <button type="button" id="flicks-tab-drama" class="flicks-mode-tab" role="tab" aria-selected="false" onclick="window.switchFlicksMode('drama')">Flicks Drama</button>
+        </div>
         <div class="theme-dropdown-container">
             <button id="main-menu-toggle" class="theme-btn"><i data-lucide="menu"></i></button>
             <div id="main-menu-dropdown" class="theme-dropdown">
@@ -481,10 +486,6 @@
                 <div style="padding: 10px; text-align: center; font-size: 0.75rem; color: #888; border-top: 1px solid rgba(255,255,255,0.1); margin-top: 5px;">&copy; Viyou. All Rights Reserved.</div>
             </div>
         </div>
-    </div>
-    <div class="flicks-mode-tabs" role="tablist" aria-label="Flicks categories">
-        <button type="button" id="flicks-tab-short" class="flicks-mode-tab active" role="tab" aria-selected="true" onclick="window.switchFlicksMode('flicks')">Flicks</button>
-        <button type="button" id="flicks-tab-drama" class="flicks-mode-tab" role="tab" aria-selected="false" onclick="window.switchFlicksMode('drama')">Flicks Drama</button>
     </div>
     <div id="flicks-comments-panel" style="display:none; position: fixed; bottom: 0; left: 0; width: 100%; height: 60%; background: #1e1e1e; border-top-left-radius: 15px; border-top-right-radius: 15px; z-index: 101; flex-direction: column; box-shadow: 0 -5px 20px rgba(0,0,0,0.5); transform: translateY(100%); transition: transform 0.3s ease-out;">
         <!-- Comment Panel Content will be injected by JS -->
@@ -508,6 +509,27 @@
             <div class="drama-feed-message">Loading Flicks-Drama...</div>
         </div>
     </div>
+    <nav class="bottom-nav flicks-bottom-nav" aria-label="Primary navigation">
+        <a href="index.html" class="nav-item">
+            <i data-lucide="home"></i>
+            <span>Home</span>
+        </a>
+        <a href="flicks.html" class="nav-item active" aria-current="page">
+            <i data-lucide="zap"></i>
+            <span>Flicks</span>
+        </a>
+        <a href="write-blog.html" class="nav-item add-btn" aria-label="Create content">
+            <div class="add-btn-inner"><i data-lucide="plus"></i></div>
+        </a>
+        <a href="index.html?view=messages" class="nav-item">
+            <i data-lucide="message-circle"></i>
+            <span>Messages</span>
+        </a>
+        <a href="index.html?view=profile" class="nav-item">
+            <i data-lucide="user"></i>
+            <span>Profile</span>
+        </a>
+    </nav>
 
     <!-- Flicks History SPA View -->
     <div id="view-flicks-history" style="display: none; padding-top: 80px; height: 100vh; overflow-y: auto; box-sizing: border-box; background: #050505; width: 100%;">
@@ -638,26 +660,49 @@
             {
                 id: 'demo-flicks-drama-hidden-letter',
                 name: 'The Hidden Letter (Demo)',
-                description: 'A six-episode sample playlist. Swipe left to watch the next episode, or swipe up to move to the next playlist.',
+                description: 'A six-episode sample playlist. Swipe right to watch the next episode, or swipe up to move to the next playlist.',
+                hasInteractiveEpisodes: true,
                 episodeTitles: ['The Missing Letter', 'A Door Left Open', "The Stranger's Call", 'The Hidden Photograph', 'One Last Clue', 'The Truth at Dawn']
             },
             {
                 id: 'demo-flicks-drama-midnight-promise',
                 name: 'Midnight Promise (Demo)',
-                description: 'A second sample playlist using the same six videos. Swipe up to switch playlists, then swipe left to continue its episodes.',
+                description: 'A second sample playlist using the same six videos. Swipe up to switch playlists, then swipe right to continue its episodes.',
                 episodeTitles: ['The Last Train', 'A Familiar Face', 'The Unexpected Message', 'Two Promises', 'Before Midnight', 'A New Beginning']
             }
         ].map((playlist, playlistIndex) => ({
             ...playlist,
             isDemo: true,
             createdAt: new Date(Date.now() - playlistIndex).toISOString(),
-            episodes: demoDramaClips.map((clip, index) => ({
-                id: `demo-episode-${index + 1}`,
-                episodeNumber: index + 1,
-                title: playlist.episodeTitles[index],
-                video: new URL(clip.file, document.baseURI).href,
-                duration: clip.duration
-            }))
+            episodes: demoDramaClips.map((clip, index) => {
+                const episode = {
+                    id: `demo-episode-${index + 1}`,
+                    episodeNumber: index + 1,
+                    title: playlist.episodeTitles[index],
+                    video: new URL(clip.file, document.baseURI).href,
+                    duration: clip.duration
+                };
+                if (playlistIndex === 0 && index === 2) {
+                    episode.type = 'choice';
+                    episode.choicePrompt = 'Which path should the story take?';
+                    episode.defaultOptionId = 'A';
+                    episode.options = {
+                        A: {
+                            id: 'A',
+                            label: 'Choose path A',
+                            videoUrl: new URL(demoDramaClips[2].file, document.baseURI).href,
+                            votesCount: 7
+                        },
+                        B: {
+                            id: 'B',
+                            label: 'Choose path B',
+                            videoUrl: new URL(demoDramaClips[3].file, document.baseURI).href,
+                            votesCount: 3
+                        }
+                    };
+                }
+                return episode;
+            })
         }));
 
         function currentDramaItem(slide) {
@@ -667,6 +712,379 @@
         function currentDramaEpisode(slide) {
             const item = currentDramaItem(slide);
             return item?.kind === 'episode' ? item.episode : null;
+        }
+
+        function dramaChoiceOptions(episode) {
+            const options = episode?.options;
+            if (Array.isArray(options)) {
+                return Object.fromEntries(options
+                    .filter(option => option && ['A', 'B'].includes(option.id))
+                    .map(option => [option.id, option]));
+            }
+            return options && typeof options === 'object' ? options : {};
+        }
+
+        function isDramaChoiceEpisode(episode) {
+            const options = dramaChoiceOptions(episode);
+            return episode?.type === 'choice' &&
+                Boolean(options.A?.videoUrl && options.B?.videoUrl);
+        }
+
+        function dramaTrackKey(slide, episode, optionId = '') {
+            const base = `${slide.dataset.playlistId}_${episode.id || episode.episodeNumber || 0}`;
+            return isDramaChoiceEpisode(episode) && optionId ? `${base}_${optionId}` : base;
+        }
+
+        function markDramaTrackWatched(slide, episode, optionId = '') {
+            const key = dramaTrackKey(slide, episode, optionId);
+            const storageKey = `${auth.currentUser?.uid || 'guest'}_${key}`;
+            slide.dramaWatchedTracks ||= new Set();
+            slide.dramaWatchedTracks.add(storageKey);
+            try {
+                localStorage.setItem(`viyou.drama.watched.${storageKey}`, '1');
+            } catch (error) {
+                console.warn('Unable to persist Flicks Drama watch status:', error.message);
+            }
+        }
+
+        function hasWatchedDramaTrack(slide, episode, optionId = '') {
+            const key = dramaTrackKey(slide, episode, optionId);
+            const storageKey = `${auth.currentUser?.uid || 'guest'}_${key}`;
+            if (slide.dramaWatchedTracks?.has(storageKey)) return true;
+            try {
+                return localStorage.getItem(`viyou.drama.watched.${storageKey}`) === '1';
+            } catch (error) {
+                console.warn('Unable to read Flicks Drama watch status:', error.message);
+                return false;
+            }
+        }
+
+        function clearDramaChoicePrompt(slide) {
+            if (slide.dramaChoiceTimer) {
+                clearInterval(slide.dramaChoiceTimer);
+                slide.dramaChoiceTimer = null;
+            }
+            const prompt = slide.querySelector('.drama-choice-overlay');
+            if (prompt) prompt.hidden = true;
+            slide.dataset.choiceTargetIndex = '';
+            slide.dataset.choiceTimerMode = '';
+            slide.dataset.choiceSelecting = '';
+        }
+
+        function setDramaChoiceProgress(slide, percent) {
+            const bar = slide.querySelector('.drama-choice-progress-fill');
+            if (bar) bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+        }
+
+        function showDramaChoice(slide, targetIndex, mode = 'timed') {
+            const item = slide.dramaItems[targetIndex];
+            if (item?.kind !== 'episode' || !isDramaChoiceEpisode(item.episode)) return;
+            if (slide.dramaChoiceTimer) {
+                clearInterval(slide.dramaChoiceTimer);
+                slide.dramaChoiceTimer = null;
+            }
+            const overlay = slide.querySelector('.drama-choice-overlay');
+            const question = slide.querySelector('.drama-choice-question');
+            const buttons = slide.querySelectorAll('.drama-choice-option-button');
+            const options = dramaChoiceOptions(item.episode);
+            slide.dataset.choiceTargetIndex = String(targetIndex);
+            slide.dataset.choiceTimerMode = mode;
+            slide.dataset.choiceSelecting = '';
+            overlay.hidden = false;
+            overlay.classList.remove('is-alternate');
+            slide.querySelector('.drama-choice-progress').hidden = false;
+            slide.querySelector('.drama-choice-buttons').hidden = false;
+            slide.querySelector('.drama-choice-alternate-button').hidden = true;
+            slide.querySelector('.drama-choice-status').textContent = '';
+            question.textContent = item.episode.choicePrompt || 'What should happen next?';
+            buttons.forEach(button => {
+                const optionId = button.dataset.optionId;
+                const option = options[optionId];
+                button.disabled = false;
+                button.querySelector('.drama-choice-label').textContent = option.label || `Option ${optionId}`;
+                button.querySelector('.drama-choice-percent').textContent = '';
+                button.querySelector('.drama-choice-vote-fill').style.width = '0%';
+            });
+            setDramaChoiceProgress(slide, 0);
+
+            if (mode === 'timed') {
+                const video = slide.querySelector('.drama-slide-video');
+                video.pause();
+                const startedAt = performance.now();
+                slide.dramaChoiceTimer = window.setInterval(() => {
+                    const progress = (performance.now() - startedAt) / 70;
+                    setDramaChoiceProgress(slide, progress);
+                    if (progress >= 100) {
+                        const defaultOption = item.episode.defaultOptionId === 'B' ? 'B' : 'A';
+                        selectDramaChoice(slide, targetIndex, defaultOption, 'prompt');
+                    }
+                }, 50);
+            }
+        }
+
+        function updateDramaChoiceProgressFromPlayback(slide, video) {
+            if (slide.dataset.choiceTimerMode !== 'playback') return;
+            const episode = currentDramaEpisode(slide);
+            const endTime = Number(episode?.endTime) > Number(episode?.startTime || 0)
+                ? Number(episode.endTime)
+                : video.duration;
+            if (!Number.isFinite(endTime) || endTime <= 0) return;
+            const elapsed = Math.max(0, 7 - (endTime - video.currentTime));
+            setDramaChoiceProgress(slide, elapsed / 7 * 100);
+            if (video.currentTime >= endTime) {
+                const targetIndex = Number(slide.dataset.choiceTargetIndex);
+                const targetEpisode = slide.dramaItems[targetIndex]?.episode;
+                const defaultOption = targetEpisode?.defaultOptionId === 'B' ? 'B' : 'A';
+                selectDramaChoice(slide, targetIndex, defaultOption, 'prompt');
+            }
+        }
+
+        async function recordDramaChoiceVote(slide, episode, optionId) {
+            const options = dramaChoiceOptions(episode);
+            const user = auth.currentUser;
+            if (slide.dramaPlaylist.isDemo) {
+                const demoVoteKey = `viyou.drama.demoVote.${slide.dataset.playlistId}.${episode.id}`;
+                let alreadyVoted = false;
+                try {
+                    alreadyVoted = Boolean(localStorage.getItem(demoVoteKey));
+                } catch (error) {
+                    console.warn('Unable to read demo Flicks Drama vote status:', error.message);
+                }
+                if (!alreadyVoted) {
+                    options[optionId] = {
+                        ...options[optionId],
+                        votesCount: (Number(options[optionId].votesCount) || 0) + 1
+                    };
+                    try {
+                        localStorage.setItem(demoVoteKey, optionId);
+                    } catch (error) {
+                        console.warn('Unable to persist demo Flicks Drama vote status:', error.message);
+                    }
+                }
+                episode.options = options;
+                return { options, registered: true };
+            }
+            if (!user) {
+                return { options, registered: false };
+            }
+            const episodeRef = doc(db, 'playlists', slide.dataset.playlistId, 'episodes', episode.id);
+            const voteRef = doc(episodeRef, 'choiceVotes', user.uid);
+            const result = await runTransaction(db, async transaction => {
+                const [episodeSnapshot, voteSnapshot] = await Promise.all([
+                    transaction.get(episodeRef),
+                    transaction.get(voteRef)
+                ]);
+                if (!episodeSnapshot.exists()) throw new Error('This interactive episode is no longer available.');
+                const latestEpisode = episodeSnapshot.data();
+                const latestOptions = dramaChoiceOptions(latestEpisode);
+                if (!isDramaChoiceEpisode(latestEpisode)) throw new Error('This episode no longer has a viewer choice.');
+                if (voteSnapshot.exists()) {
+                    return { options: latestOptions, registered: true };
+                }
+                const updatedOptions = {
+                    A: { ...latestOptions.A, votesCount: (Number(latestOptions.A.votesCount) || 0) + (optionId === 'A' ? 1 : 0) },
+                    B: { ...latestOptions.B, votesCount: (Number(latestOptions.B.votesCount) || 0) + (optionId === 'B' ? 1 : 0) }
+                };
+                transaction.update(episodeRef, {
+                    [`options.${optionId}.votesCount`]: increment(1)
+                });
+                transaction.set(voteRef, {
+                    optionId,
+                    votedAt: serverTimestamp()
+                });
+                return { options: updatedOptions, registered: true };
+            });
+            episode.options = result.options;
+            try {
+                localStorage.setItem(
+                    `viyou.drama.vote.${user.uid}.${slide.dataset.playlistId}.${episode.id}`,
+                    optionId
+                );
+            } catch (error) {
+                console.warn('Unable to persist Flicks Drama vote status:', error.message);
+            }
+            return result;
+        }
+
+        async function selectDramaChoice(slide, targetIndex, optionId, source = 'prompt') {
+            if (slide.dataset.choiceSelecting === 'true') return;
+            const item = slide.dramaItems[targetIndex];
+            if (item?.kind !== 'episode' || !isDramaChoiceEpisode(item.episode)) return;
+            slide.dataset.choiceSelecting = 'true';
+            if (slide.dramaChoiceTimer) {
+                clearInterval(slide.dramaChoiceTimer);
+                slide.dramaChoiceTimer = null;
+            }
+            const overlay = slide.querySelector('.drama-choice-overlay');
+            const buttons = [...overlay.querySelectorAll('.drama-choice-option-button')];
+            buttons.forEach(button => { button.disabled = true; });
+            try {
+                let voteResult = null;
+                let voteError = null;
+                const votePromise = recordDramaChoiceVote(slide, item.episode, optionId)
+                    .then(result => { voteResult = result; })
+                    .catch(error => { voteError = error; });
+                const currentOptions = dramaChoiceOptions(item.episode);
+                const optimisticOptions = {
+                    A: { ...currentOptions.A, votesCount: Number(currentOptions.A.votesCount) || 0 },
+                    B: { ...currentOptions.B, votesCount: Number(currentOptions.B.votesCount) || 0 }
+                };
+                let hasLocalVote = false;
+                if (slide.dramaPlaylist.isDemo) {
+                    try {
+                        hasLocalVote = Boolean(localStorage.getItem(
+                            `viyou.drama.demoVote.${slide.dataset.playlistId}.${item.episode.id}`
+                        ));
+                    } catch (error) {
+                        console.warn('Unable to read demo Flicks Drama vote status:', error.message);
+                    }
+                } else if (auth.currentUser) {
+                    try {
+                        hasLocalVote = Boolean(localStorage.getItem(
+                            `viyou.drama.vote.${auth.currentUser.uid}.${slide.dataset.playlistId}.${item.episode.id}`
+                        ));
+                    } catch (error) {
+                        console.warn('Unable to read Flicks Drama vote status:', error.message);
+                    }
+                }
+                if ((slide.dramaPlaylist.isDemo || auth.currentUser) && !hasLocalVote) {
+                    optimisticOptions[optionId].votesCount++;
+                }
+                const showPoll = options => {
+                    const totalVotes = (Number(options.A.votesCount) || 0) + (Number(options.B.votesCount) || 0);
+                    buttons.forEach(button => {
+                        const choice = options[button.dataset.optionId];
+                        const percent = totalVotes
+                            ? Math.round((Number(choice.votesCount) || 0) / totalVotes * 100)
+                            : 0;
+                        button.querySelector('.drama-choice-label').textContent = choice.label || `Option ${button.dataset.optionId}`;
+                        button.querySelector('.drama-choice-percent').textContent = `${percent}%`;
+                        button.querySelector('.drama-choice-vote-fill').style.width = `${percent}%`;
+                    });
+                };
+                showPoll(optimisticOptions);
+                const status = slide.querySelector('.drama-choice-status');
+                status.textContent = slide.dramaPlaylist.isDemo
+                    ? 'Demo poll · not sent to Firestore'
+                    : auth.currentUser
+                        ? 'Live audience results'
+                        : 'Sign in to add your vote';
+                await new Promise(resolve => window.setTimeout(resolve, 1200));
+                if (voteResult) {
+                    item.episode.options = voteResult.options;
+                    showPoll(voteResult.options);
+                }
+                if (slide.dataset.choiceSelecting === 'true') {
+                    clearDramaChoicePrompt(slide);
+                    const currentIndex = Number(slide.dataset.episodeIndex) || 0;
+                    if (source === 'prompt' && targetIndex > currentIndex + 1) {
+                        slide.dataset.pendingChoiceOption = optionId;
+                        setDramaEpisode(slide, currentIndex + 1, 1);
+                    } else {
+                        slide.dataset.pendingChoiceOption = '';
+                        const direction = targetIndex === currentIndex ? 0 : targetIndex > currentIndex ? 1 : -1;
+                        setDramaEpisode(slide, targetIndex, direction, optionId);
+                    }
+                }
+                await votePromise;
+                if (voteError) {
+                    console.error('Unable to record Flicks Drama choice:', voteError);
+                    await window.viyouAlert('Your selected story will play, but your vote could not be saved.');
+                }
+            } catch (error) {
+                console.error('Unable to record Flicks Drama choice:', error);
+                slide.dataset.choiceSelecting = '';
+                buttons.forEach(button => { button.disabled = false; });
+                slide.querySelector('.drama-choice-status').textContent = 'Could not save your choice. Try again.';
+            }
+        }
+
+        function preloadDramaChoice(slide, episode) {
+            if (!isDramaChoiceEpisode(episode)) return;
+            slide.dramaChoicePreloadVideos ||= new Map();
+            const key = episode.id || String(episode.episodeNumber);
+            if (slide.dramaChoicePreloadVideos.has(key)) return;
+            const preloaders = Object.values(dramaChoiceOptions(episode)).map(option => {
+                const preloader = document.createElement('video');
+                preloader.preload = 'auto';
+                preloader.muted = true;
+                preloader.src = option.videoUrl;
+                preloader.load();
+                return preloader;
+            });
+            slide.dramaChoicePreloadVideos.set(key, preloaders);
+        }
+
+        function openDramaEpisodeDrawer(slide, event) {
+            if (event) event.stopPropagation();
+            document.getElementById('drama-episode-drawer')?.remove();
+            const backdrop = document.createElement('div');
+            backdrop.id = 'drama-episode-drawer';
+            backdrop.className = 'drama-episode-drawer-backdrop';
+            const drawer = document.createElement('section');
+            drawer.className = 'drama-episode-drawer';
+            drawer.setAttribute('role', 'dialog');
+            drawer.setAttribute('aria-modal', 'true');
+            const heading = document.createElement('div');
+            heading.className = 'drama-episode-drawer-heading';
+            const title = document.createElement('strong');
+            title.textContent = `${slide.dramaPlaylist.name || 'Flicks Drama'} · Episodes`;
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.setAttribute('aria-label', 'Close episode list');
+            close.textContent = '×';
+            close.onclick = () => backdrop.remove();
+            heading.append(title, close);
+            const list = document.createElement('div');
+            list.className = 'drama-episode-drawer-list';
+            slide.dramaEpisodes.forEach(episode => {
+                const row = document.createElement('article');
+                row.className = 'drama-episode-drawer-row';
+                const rowTitle = document.createElement('strong');
+                rowTitle.textContent = `${episode.episodeNumber || ''}. ${episode.title || 'Episode'}`;
+                row.appendChild(rowTitle);
+                const itemIndex = slide.dramaItems.findIndex(item =>
+                    item.kind === 'episode' && item.episode.id === episode.id
+                );
+                if (isDramaChoiceEpisode(episode)) {
+                    const branch = document.createElement('span');
+                    branch.className = 'drama-episode-branch-icon';
+                    branch.textContent = '⑂  Interactive';
+                    row.appendChild(branch);
+                    ['A', 'B'].forEach(optionId => {
+                        const option = dramaChoiceOptions(episode)[optionId];
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'drama-episode-track-button';
+                        const watched = hasWatchedDramaTrack(slide, episode, optionId);
+                        button.textContent = `${option.label || `Option ${optionId}`} · ${watched ? 'Watched' : 'Not watched'}`;
+                        button.classList.toggle('watched', watched);
+                        button.onclick = () => {
+                            backdrop.remove();
+                            selectDramaChoice(slide, itemIndex, optionId, 'drawer');
+                        };
+                        row.appendChild(button);
+                    });
+                } else {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'drama-episode-track-button';
+                    button.textContent = `Play episode ${episode.episodeNumber || ''}`;
+                    button.onclick = () => {
+                        backdrop.remove();
+                        clearDramaChoicePrompt(slide);
+                        setDramaEpisode(slide, itemIndex, itemIndex >= Number(slide.dataset.episodeIndex) ? 1 : -1);
+                    };
+                    row.appendChild(button);
+                }
+                list.appendChild(row);
+            });
+            drawer.append(heading, list);
+            backdrop.appendChild(drawer);
+            backdrop.addEventListener('click', event => {
+                if (event.target === backdrop) backdrop.remove();
+            });
+            document.body.appendChild(backdrop);
         }
 
         async function loadActiveDramaAds() {
@@ -700,9 +1118,16 @@
             );
         }
 
-        function setDramaEpisode(slide, itemIndex, direction = 0) {
+        function setDramaEpisode(slide, itemIndex, direction = 0, choiceOptionId = '') {
             const items = slide.dramaItems;
             if (!items || itemIndex < 0 || itemIndex >= items.length) return;
+            const targetItem = items[itemIndex];
+            if (targetItem.kind === 'episode' && isDramaChoiceEpisode(targetItem.episode) &&
+                !['A', 'B'].includes(choiceOptionId)) {
+                showDramaChoice(slide, itemIndex, 'timed');
+                return;
+            }
+            clearDramaChoicePrompt(slide);
             const video = slide.querySelector('.drama-slide-video');
             const customControls = slide.querySelector('.drama-custom-controls');
             const title = slide.querySelector('.drama-slide-episode-title');
@@ -711,9 +1136,12 @@
             const adOverlay = slide.querySelector('.drama-ad-overlay');
             const actions = slide.querySelector('.drama-slide-actions');
             const item = items[itemIndex];
-            slide.dataset.episodeIndex = String(itemIndex);
             const isAd = item.kind === 'ad';
             const episode = isAd ? null : item.episode;
+            const optionId = !isAd && isDramaChoiceEpisode(episode) ? choiceOptionId : '';
+            slide.dataset.episodeIndex = String(itemIndex);
+            slide.dataset.choiceOptionId = optionId;
+            slide.dataset.choiceTargetIndex = '';
             regularOverlay.hidden = isAd;
             adOverlay.hidden = !isAd;
             actions.hidden = isAd;
@@ -739,8 +1167,9 @@
                 video.dataset.adImpressionCounted = '';
                 video.dataset.adImpressionPending = '';
             } else {
-                title.textContent = episode.title || `F-D EP.${episode.episodeNumber || 1}`;
-                counter.textContent = `${episode.episodeNumber || 1} / ${slide.dramaEpisodes.length}  ·  Swipe up: next playlist  ·  Swipe left: next episode`;
+                const choice = optionId ? dramaChoiceOptions(episode)[optionId] : null;
+                title.textContent = `${episode.title || `F-D EP.${episode.episodeNumber || 1}`}${choice ? ` · ${choice.label || `Option ${optionId}`}` : ''}`;
+                counter.textContent = `${episode.episodeNumber || 1} / ${slide.dramaEpisodes.length}${optionId ? ` · Option ${optionId}` : ''}  ·  Swipe up: next playlist  ·  Swipe right: next episode`;
                 video.controls = false;
                 if (customControls) customControls.hidden = false;
                 applyDramaAdScrollLock(slide, false);
@@ -749,8 +1178,13 @@
             const updateVideo = () => {
                 video._audienceWatchTimeTracker?.stop();
                 video.pause();
-                video.src = isAd ? item.ad.mediaData : episode.video;
-                video.poster = slide.dataset.thumbnail || '';
+                const choiceOption = !isAd && isDramaChoiceEpisode(episode)
+                    ? dramaChoiceOptions(episode)[choiceOptionId]
+                    : null;
+                video.src = isAd
+                    ? item.ad.mediaData
+                    : choiceOption?.videoUrl || episode.videoUrl || episode.video;
+                video.poster = choiceOption?.thumbnailUrl || slide.dataset.thumbnail || '';
                 video.dataset.start = !isAd && Number(episode.startTime) > 0 ? String(episode.startTime) : '';
                 video.dataset.end = !isAd && Number(episode.endTime) > Number(episode.startTime || 0)
                     ? String(episode.endTime)
@@ -763,7 +1197,10 @@
                     video._audienceWatchTimeTracker = createPlaybackWatchTimeTracker(
                         video,
                         seconds => updateDoc(doc(db, 'playlists', playlistId, 'episodes', episodeId), {
-                            audienceWatchSeconds: increment(seconds)
+                            audienceWatchSeconds: increment(seconds),
+                            ...(choiceOptionId ? {
+                                [`optionWatchSeconds.${choiceOptionId}`]: increment(seconds)
+                            } : {})
                         }),
                         () => slide === activeDramaSlide &&
                             currentDramaItem(slide)?.kind === 'episode' &&
@@ -833,6 +1270,7 @@
             if (slide.querySelector('.drama-slide-video').dataset.transitioning) return;
             if (!slide.querySelector('.drama-login-gate').hidden) return;
             const currentItem = currentDramaItem(slide);
+            if (direction > 0 && slide.dataset.choiceTargetIndex) return;
             if (isDramaAdScrollLocked(slide) && !force) return;
             if (currentItem?.kind === 'ad' && direction > 0 && !force) {
                 const skipAfter = Number(currentItem.ad.skipAfter) === 10 ? 10 : 5;
@@ -842,6 +1280,16 @@
             const nextIndex = currentIndex + direction;
             if (nextIndex < 0 || nextIndex >= slide.dramaItems.length) return;
             const nextItem = slide.dramaItems[nextIndex];
+            if (nextItem.kind === 'episode' && isDramaChoiceEpisode(nextItem.episode)) {
+                const pendingOption = slide.dataset.pendingChoiceOption;
+                if (pendingOption === 'A' || pendingOption === 'B') {
+                    slide.dataset.pendingChoiceOption = '';
+                    setDramaEpisode(slide, nextIndex, direction, pendingOption);
+                } else {
+                    showDramaChoice(slide, nextIndex, 'timed');
+                }
+                return;
+            }
             const watchedEpisodeCount = slide.dramaItems
                 .slice(0, nextIndex + 1)
                 .filter(item => item.kind === 'episode').length;
@@ -868,7 +1316,11 @@
         }
 
         function dramaEpisodeKey(slide, episode = currentDramaEpisode(slide)) {
-            return `${slide.dataset.playlistId}_${episode?.id || episode?.episodeNumber || 0}`;
+            if (!episode) return `${slide.dataset.playlistId}_0`;
+            const base = `${slide.dataset.playlistId}_${episode.id || episode.episodeNumber || 0}`;
+            return isDramaChoiceEpisode(episode) && slide.dataset.choiceOptionId
+                ? `${base}_${slide.dataset.choiceOptionId}`
+                : base;
         }
 
         function updateDramaEpisodeActions(slide) {
@@ -1154,6 +1606,7 @@
                 if (video.dataset.viewCountedEpisode === key) return;
                 video.dataset.viewCountedEpisode = key;
                 episode.views = (Number(episode.views) || 0) + 1;
+                markDramaTrackWatched(slide, episode, slide.dataset.choiceOptionId || '');
                 return;
             }
             const user = auth.currentUser;
@@ -1184,7 +1637,10 @@
                 }
                 return true;
             }).then(counted => {
-                if (counted) episode.views = (Number(episode.views) || 0) + 1;
+                if (counted) {
+                    episode.views = (Number(episode.views) || 0) + 1;
+                    markDramaTrackWatched(slide, episode, slide.dataset.choiceOptionId || '');
+                }
             }).catch(error => {
                 console.error('Error recording Flicks Drama episode view:', error);
             });
@@ -1252,9 +1708,119 @@
             recordDramaAdImpression(slide, video);
         }
 
+        function animateDoubleTapHeart(heart) {
+            if (!heart) return;
+            heart.style.transition = 'none';
+            heart.style.transform = 'translate(-50%, -50%) scale(1)';
+            heart.style.opacity = '1';
+            void heart.offsetWidth;
+            heart.style.transition = 'transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.3s ease-out';
+            heart.style.transform = 'translate(-50%, -50%) scale(1.5)';
+            setTimeout(() => {
+                heart.style.transition = 'transform 0.2s ease-in, opacity 0.2s ease-in';
+                heart.style.transform = 'translate(-50%, -50%) scale(2)';
+                heart.style.opacity = '0';
+            }, 500);
+        }
+
+        function bindPinchControlsToggle(stage, video, hiddenClass) {
+            if (!stage || !video) return;
+            let startDistance = 0;
+            let toggled = false;
+            const distanceForTouches = touches => {
+                if (touches.length !== 2) return 0;
+                const bounds = stage.getBoundingClientRect();
+                const first = touches[0];
+                const second = touches[1];
+                const inside = touch =>
+                    touch.clientX >= bounds.left && touch.clientX <= bounds.right &&
+                    touch.clientY >= bounds.top && touch.clientY <= bounds.bottom;
+                if (!inside(first) || !inside(second)) return 0;
+                return Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY);
+            };
+            stage.addEventListener('touchstart', event => {
+                startDistance = distanceForTouches(event.touches);
+                toggled = false;
+                stage._pinchGestureActive = startDistance > 0;
+                if (startDistance) event.preventDefault();
+            }, { passive: false });
+            stage.addEventListener('touchmove', event => {
+                if (!startDistance || event.touches.length !== 2) return;
+                event.preventDefault();
+                if (toggled) return;
+                const distance = distanceForTouches(event.touches);
+                if (distance - startDistance < Math.max(20, startDistance * 0.12)) return;
+                stage.classList.toggle(hiddenClass);
+                toggled = true;
+                video._ignorePinchClickUntil = Date.now() + 350;
+            }, { passive: false });
+            const reset = event => {
+                if (!event || event.touches.length < 2) {
+                    startDistance = 0;
+                    toggled = false;
+                    stage._pinchGestureActive = false;
+                }
+            };
+            stage.addEventListener('touchend', reset);
+            stage.addEventListener('touchcancel', reset);
+            stage.addEventListener('click', event => {
+                if (Date.now() >= (video._ignorePinchClickUntil || 0)) return;
+                event.preventDefault();
+                event.stopPropagation();
+            }, true);
+        }
+
+        function bindEdgeHoldSpeedup(video, indicator) {
+            const edgeWidth = 12;
+            let holdTimer = null;
+            let pointerId = null;
+            let holdActive = false;
+            let originalRate = 1;
+            const finish = event => {
+                if (pointerId === null || (event && event.pointerId !== pointerId)) return;
+                clearTimeout(holdTimer);
+                holdTimer = null;
+                if (holdActive) {
+                    video.playbackRate = originalRate;
+                    if (indicator) indicator.hidden = true;
+                    video._ignoreSpeedHoldClick = true;
+                    setTimeout(() => { video._ignoreSpeedHoldClick = false; }, 400);
+                }
+                pointerId = null;
+                holdActive = false;
+            };
+            video.addEventListener('pointerdown', event => {
+                if (event.isPrimary === false) {
+                    finish();
+                    return;
+                }
+                if (event.button !== undefined && event.button !== 0) return;
+                const bounds = video.getBoundingClientRect();
+                const x = event.clientX - bounds.left;
+                if (x > edgeWidth && x < bounds.width - edgeWidth) return;
+                pointerId = event.pointerId;
+                holdActive = false;
+                holdTimer = setTimeout(() => {
+                    if (pointerId !== event.pointerId) return;
+                    holdActive = true;
+                    originalRate = video.playbackRate || 1;
+                    video.playbackRate = 2;
+                    video.play().catch(error => console.warn('Flick 2x playback was blocked:', error));
+                    if (indicator) {
+                        indicator.hidden = false;
+                        indicator.textContent = '2×';
+                    }
+                }, 240);
+            });
+            video.addEventListener('pointerup', finish);
+            video.addEventListener('pointercancel', finish);
+            video.addEventListener('pointerleave', finish);
+        }
+
         function setupDramaSlideGestures(slide) {
             let startX = 0;
             let startY = 0;
+            const video = slide.querySelector('.drama-slide-video');
             slide.addEventListener('touchstart', event => {
                 if (event.touches.length !== 1) return;
                 startX = event.touches[0].clientX;
@@ -1264,13 +1830,14 @@
                 if (isDramaAdScrollLocked(slide)) event.preventDefault();
             }, { passive: false });
             slide.addEventListener('touchend', event => {
-                if (isDramaAdScrollLocked(slide)) return;
+                if (slide._pinchGestureActive || isDramaAdScrollLocked(slide)) return;
                 if (!event.changedTouches.length) return;
                 const deltaX = event.changedTouches[0].clientX - startX;
                 const deltaY = event.changedTouches[0].clientY - startY;
                 if (Math.abs(deltaX) < 55 || Math.abs(deltaX) < Math.abs(deltaY) * 1.25) return;
-                changeDramaEpisode(slide, deltaX < 0 ? 1 : -1);
+                changeDramaEpisode(slide, deltaX > 0 ? 1 : -1);
             }, { passive: true });
+            bindPinchControlsToggle(slide, video, 'drama-controls-hidden');
         }
 
         function setActiveDramaSlide(slide) {
@@ -1282,11 +1849,16 @@
                 window.history.replaceState(window.history.state, '', url);
             }
             if (slide === activeDramaSlide) return;
-            if (activeDramaSlide) activeDramaSlide.querySelector('.drama-slide-video').pause();
+            if (activeDramaSlide) {
+                clearDramaChoicePrompt(activeDramaSlide);
+                activeDramaSlide.querySelector('.drama-slide-video').pause();
+            }
             activeDramaSlide = slide;
             const video = slide.querySelector('.drama-slide-video');
             if (video.dataset.episodeIndex !== slide.dataset.episodeIndex) {
-                setDramaEpisode(slide, Number(slide.dataset.episodeIndex) || 0);
+                if (!slide.dataset.choiceTargetIndex) {
+                    setDramaEpisode(slide, Number(slide.dataset.episodeIndex) || 0);
+                }
             } else {
                 video.play().catch(() => {});
             }
@@ -1328,7 +1900,19 @@
             video.setAttribute('controlsList', 'nodownload noremoteplayback');
             video.setAttribute('aria-label', `${playlist.name || 'Flicks Drama'} video player`);
             video.addEventListener('contextmenu', event => event.preventDefault());
-            slide.appendChild(video);
+            const playbackIndicator = document.createElement('div');
+            playbackIndicator.className = 'flick-playback-indicator';
+            playbackIndicator.setAttribute('aria-hidden', 'true');
+            const speedIndicator = document.createElement('div');
+            speedIndicator.className = 'flick-speed-indicator';
+            speedIndicator.textContent = '2×';
+            speedIndicator.hidden = true;
+            const doubleTapHeart = document.createElement('div');
+            doubleTapHeart.className = 'double-tap-heart';
+            doubleTapHeart.setAttribute('aria-hidden', 'true');
+            doubleTapHeart.textContent = '♥';
+            slide.append(video, playbackIndicator, speedIndicator, doubleTapHeart);
+            bindEdgeHoldSpeedup(video, speedIndicator);
 
             const customControls = document.createElement('div');
             customControls.className = 'drama-custom-controls visible';
@@ -1406,12 +1990,56 @@
                 progress.value = '0';
                 updateMuteButton();
             });
+            let lastTapAt = 0;
+            let singleTapTimer = null;
+            let playbackIndicatorTimer = null;
+            const showPlaybackState = () => {
+                clearTimeout(playbackIndicatorTimer);
+                playbackIndicator.textContent = video.paused ? '▶' : 'Ⅱ';
+                playbackIndicator.classList.toggle('is-paused', video.paused);
+                playbackIndicator.classList.add('is-visible');
+                if (!video.paused) {
+                    playbackIndicatorTimer = window.setTimeout(() => {
+                        playbackIndicator.classList.remove('is-visible');
+                    }, 650);
+                }
+            };
+            const triggerDoubleTapLike = () => {
+                video.play().catch(() => {});
+                animateDoubleTapHeart(doubleTapHeart);
+                const userId = auth.currentUser?.uid;
+                const episode = currentDramaEpisode(slide);
+                const likes = Array.isArray(episode?.likes) ? episode.likes : [];
+                if (userId && episode && !likes.includes(userId)) {
+                    window.toggleDramaEpisodeLike(slide);
+                }
+            };
             video.addEventListener('click', event => {
                 event.stopPropagation();
-                if (video.paused) video.play().catch(() => {});
-                else video.pause();
-                customControls.classList.add('visible');
-                window.setTimeout(() => customControls.classList.remove('visible'), 1800);
+                if (video._ignoreSpeedHoldClick) {
+                    video._ignoreSpeedHoldClick = false;
+                    event.preventDefault();
+                    return;
+                }
+                const now = Date.now();
+                if (lastTapAt && now - lastTapAt < 300) {
+                    clearTimeout(singleTapTimer);
+                    singleTapTimer = null;
+                    lastTapAt = 0;
+                    triggerDoubleTapLike();
+                    return;
+                }
+                lastTapAt = now;
+                singleTapTimer = window.setTimeout(() => {
+                    if (lastTapAt !== now) return;
+                    lastTapAt = 0;
+                    singleTapTimer = null;
+                    if (video.paused) video.play().catch(() => {});
+                    else video.pause();
+                    customControls.classList.add('visible');
+                    window.setTimeout(() => customControls.classList.remove('visible'), 1800);
+                    showPlaybackState();
+                }, 300);
             });
 
             customControls.append(playButton, progress, muteButton, fullscreenButton);
@@ -1455,8 +2083,18 @@
             episodeTitle.textContent = episodes[0].title || `F-D EP.${episodes[0].episodeNumber || 1}`;
             const episodeCounter = document.createElement('div');
             episodeCounter.className = 'drama-slide-counter';
-            episodeCounter.textContent = `${episodes[0].episodeNumber || 1} / ${episodes.length}  ·  Swipe up: next playlist  ·  Swipe left: next episode`;
-            overlay.append(authorRow, playlistTitle, episodeTitle, episodeCounter);
+            episodeCounter.textContent = `${episodes[0].episodeNumber || 1} / ${episodes.length}  ·  Swipe up: next playlist  ·  Swipe right: next episode`;
+            const interactiveBadge = document.createElement('span');
+            interactiveBadge.className = 'drama-interactive-badge';
+            interactiveBadge.textContent = 'Interactive';
+            interactiveBadge.hidden = playlist.hasInteractiveEpisodes !== true &&
+                !episodes.some(isDramaChoiceEpisode);
+            const episodeListButton = document.createElement('button');
+            episodeListButton.type = 'button';
+            episodeListButton.className = 'drama-episode-list-button';
+            episodeListButton.textContent = 'Episodes ☷';
+            episodeListButton.addEventListener('click', event => openDramaEpisodeDrawer(slide, event));
+            overlay.append(authorRow, playlistTitle, interactiveBadge, episodeTitle, episodeCounter, episodeListButton);
             slide.appendChild(overlay);
             if (playlist.authorUid) {
                 window.syncFollowButtons(playlist.authorUid, currentUserFollowing.includes(playlist.authorUid));
@@ -1498,6 +2136,57 @@
             adActions.append(adLink, skipButton);
             adOverlay.append(adLabel, adTitle, adActions);
             slide.appendChild(adOverlay);
+
+            const choiceOverlay = document.createElement('div');
+            choiceOverlay.className = 'drama-choice-overlay';
+            choiceOverlay.hidden = true;
+            const choiceHeading = document.createElement('strong');
+            choiceHeading.className = 'drama-choice-question';
+            const choiceTimer = document.createElement('div');
+            choiceTimer.className = 'drama-choice-progress';
+            const choiceTimerFill = document.createElement('div');
+            choiceTimerFill.className = 'drama-choice-progress-fill';
+            choiceTimer.appendChild(choiceTimerFill);
+            const choiceButtons = document.createElement('div');
+            choiceButtons.className = 'drama-choice-buttons';
+            ['A', 'B'].forEach(optionId => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'drama-choice-option-button';
+                button.dataset.optionId = optionId;
+                const voteFill = document.createElement('span');
+                voteFill.className = 'drama-choice-vote-fill';
+                const label = document.createElement('span');
+                label.className = 'drama-choice-label';
+                const percent = document.createElement('strong');
+                percent.className = 'drama-choice-percent';
+                button.append(voteFill, label, percent);
+                button.addEventListener('click', event => {
+                    event.stopPropagation();
+                    selectDramaChoice(slide, Number(slide.dataset.choiceTargetIndex), optionId, 'prompt');
+                });
+                choiceButtons.appendChild(button);
+            });
+            const choiceStatus = document.createElement('span');
+            choiceStatus.className = 'drama-choice-status';
+            const alternateButton = document.createElement('button');
+            alternateButton.type = 'button';
+            alternateButton.className = 'drama-choice-alternate-button';
+            alternateButton.textContent = 'Watch Alternate Ending';
+            alternateButton.hidden = true;
+            alternateButton.addEventListener('click', event => {
+                event.stopPropagation();
+                const episode = currentDramaEpisode(slide);
+                const currentOption = slide.dataset.choiceOptionId;
+                const alternateOption = currentOption === 'A' ? 'B' : 'A';
+                const targetIndex = Number(slide.dataset.episodeIndex) || 0;
+                showDramaChoice(slide, targetIndex, 'timed');
+                selectDramaChoice(slide, targetIndex, alternateOption, 'drawer');
+                if (episode) slide.querySelector('.drama-choice-question').textContent =
+                    `Watch the other path in ${episode.title || 'this episode'}?`;
+            });
+            choiceOverlay.append(choiceHeading, choiceTimer, choiceButtons, choiceStatus, alternateButton);
+            slide.appendChild(choiceOverlay);
 
             const loginGate = document.createElement('div');
             loginGate.className = 'drama-login-gate';
@@ -1598,15 +2287,69 @@
                 const item = currentDramaItem(slide);
                 const trimEnd = item?.kind === 'episode' ? Number(item.episode.endTime) : 0;
                 const trimStart = item?.kind === 'episode' ? Number(item.episode.startTime) || 0 : 0;
+                const nextItem = slide.dramaItems[(Number(slide.dataset.episodeIndex) || 0) + 1];
                 if (trimEnd > trimStart && video.currentTime >= trimEnd) {
+                    if (slide.dataset.choiceTimerMode === 'playback') {
+                        video.pause();
+                        updateDramaChoiceProgressFromPlayback(slide, video);
+                        return;
+                    }
                     video.pause();
                     video.currentTime = trimEnd;
+                    if (item?.kind === 'episode' && nextItem?.kind === 'episode' &&
+                        isDramaChoiceEpisode(nextItem.episode) &&
+                        !slide.dataset.choiceTargetIndex) {
+                        showDramaChoice(slide, Number(slide.dataset.episodeIndex) + 1, 'timed');
+                        return;
+                    }
+                }
+                if (slide.dataset.choiceTimerMode === 'playback') {
+                    updateDramaChoiceProgressFromPlayback(slide, video);
+                }
+                if (item?.kind === 'episode' && nextItem?.kind === 'episode' &&
+                    isDramaChoiceEpisode(nextItem.episode)) {
+                    const effectiveEnd = trimEnd > trimStart ? trimEnd : video.duration;
+                    if (Number.isFinite(effectiveEnd) && effectiveEnd - video.currentTime <= 10) {
+                        preloadDramaChoice(slide, nextItem.episode);
+                        if (effectiveEnd - video.currentTime <= 7 &&
+                            !slide.dataset.choiceTargetIndex) {
+                            showDramaChoice(slide, Number(slide.dataset.episodeIndex) + 1, 'playback');
+                        }
+                    }
                 }
                 recordDramaEpisodeView(slide, video);
                 updateDramaAdPlayback(slide, video);
             });
             video.addEventListener('ended', () => {
                 if (video.dataset.transitioning || video.dataset.episodeIndex !== slide.dataset.episodeIndex) return;
+                if (slide.dataset.choiceTimerMode === 'playback' &&
+                    slide.dataset.choiceSelecting !== 'true') {
+                    const targetIndex = Number(slide.dataset.choiceTargetIndex);
+                    const targetEpisode = slide.dramaItems[targetIndex]?.episode;
+                    const defaultOption = targetEpisode?.defaultOptionId === 'B' ? 'B' : 'A';
+                    selectDramaChoice(slide, targetIndex, defaultOption, 'prompt');
+                    return;
+                }
+                if (isDramaChoiceEpisode(currentDramaEpisode(slide)) && slide.dataset.choiceOptionId) {
+                    const choiceOverlay = slide.querySelector('.drama-choice-overlay');
+                    choiceOverlay.hidden = false;
+                    choiceOverlay.classList.add('is-alternate');
+                    choiceOverlay.querySelector('.drama-choice-question').textContent = 'Want to see the other story path?';
+                    choiceOverlay.querySelector('.drama-choice-progress').hidden = true;
+                    choiceOverlay.querySelector('.drama-choice-buttons').hidden = true;
+                    choiceOverlay.querySelector('.drama-choice-status').textContent = '';
+                    choiceOverlay.querySelector('.drama-choice-alternate-button').hidden = false;
+                    return;
+                }
+                const currentIndex = Number(slide.dataset.episodeIndex) || 0;
+                const nextItem = slide.dramaItems[currentIndex + 1];
+                if (currentDramaItem(slide)?.kind === 'episode' &&
+                    nextItem?.kind === 'episode' &&
+                    isDramaChoiceEpisode(nextItem.episode) &&
+                    !slide.dataset.choiceTargetIndex) {
+                    showDramaChoice(slide, currentIndex + 1, 'timed');
+                    return;
+                }
                 if (currentDramaItem(slide)?.kind === 'ad') changeDramaEpisode(slide, 1, true);
             });
             updateDramaEpisodeActions(slide);
@@ -1890,6 +2633,11 @@
                     div.innerHTML = `
                         <video src="${flick.video}" loop playsinline muted preload="none" data-id="${flick.id}" data-start="${fStart}" data-end="${fEnd}"></video>
                         <div class="double-tap-heart" id="dt-heart-${flick.id}"><i data-lucide="heart" class="lucide-fill"></i></div>
+                        <div class="flick-playback-indicator" aria-hidden="true"></div>
+                        <div class="flick-speed-indicator" aria-hidden="true" hidden>2×</div>
+                        <div class="flick-seek-control">
+                            <input class="flick-seek-slider" type="range" min="0" max="1000" value="0" aria-label="Seek video" title="Seek video">
+                        </div>
                         <div class="overlay">
                             <div class="author-row" style="display: flex; align-items: center; width: 100%; margin-bottom: 12px; pointer-events: auto;">
                                 <img class="creator-avatar" src="${flick.authorPhoto || 'https://via.placeholder.com/45'}" onclick="window.location.href='profile.html?uid=${flick.authorUid}'" style="cursor: pointer; margin-right: 12px; width: 45px; height: 45px; border-radius: 50%; border: 2px solid white; object-fit: cover; box-shadow: 0 2px 5px rgba(0,0,0,0.5);">
@@ -2270,54 +3018,108 @@
                     }
                 });
 
-                let lastTapAt = 0;
-                vid.addEventListener('click', (e) => { 
-                    const now = Date.now();
-                    if (now - lastTapAt < 300) {
-                        lastTapAt = 0;
-                        // --- DOUBLE TAP DETECTED ---
-                        const flickId = vid.getAttribute('data-id');
-                        vid.play().catch(() => {});
-                        
-                        // Play heart animation
-                        const heart = document.getElementById(`dt-heart-${flickId}`);
-                        if (heart) {
-                            heart.style.transition = 'none';
-                            heart.style.transform = 'translate(-50%, -50%) scale(1)';
-                            heart.style.opacity = '1';
-                            void heart.offsetWidth; // Force reflow
-                            heart.style.transition = 'transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.3s ease-out';
-                            heart.style.transform = 'translate(-50%, -50%) scale(1.5)';
-                            setTimeout(() => {
-                                heart.style.transition = 'transform 0.2s ease-in, opacity 0.2s ease-in';
-                                heart.style.transform = 'translate(-50%, -50%) scale(2)';
-                                heart.style.opacity = '0';
-                            }, 500);
-                        }
+                const flickItem = vid.closest('.flick-item');
+                const seekSlider = flickItem?.querySelector('.flick-seek-slider');
+                const playbackIndicator = flickItem?.querySelector('.flick-playback-indicator');
+                const speedIndicator = flickItem?.querySelector('.flick-speed-indicator');
+                const updateSeekProgress = () => {
+                    if (!seekSlider) return;
+                    const duration = vid.duration;
+                    const startTime = parseFloat(vid.dataset.start) || 0;
+                    const requestedEnd = parseFloat(vid.dataset.end);
+                    const endTime = Number.isFinite(requestedEnd) && requestedEnd > startTime
+                        ? Math.min(requestedEnd, duration)
+                        : duration;
+                    if (!Number.isFinite(duration) || endTime <= startTime) {
+                        seekSlider.value = '0';
+                        seekSlider.style.setProperty('--flick-progress', '0%');
+                        return;
+                    }
+                    const currentTime = Math.min(endTime, Math.max(startTime, vid.currentTime));
+                    const progress = (currentTime - startTime) / (endTime - startTime);
+                    seekSlider.value = String(Math.round(progress * 1000));
+                    seekSlider.style.setProperty('--flick-progress', `${progress * 100}%`);
+                };
+                if (seekSlider) {
+                    seekSlider.addEventListener('input', () => {
+                        const duration = vid.duration;
+                        const startTime = parseFloat(vid.dataset.start) || 0;
+                        const requestedEnd = parseFloat(vid.dataset.end);
+                        const endTime = Number.isFinite(requestedEnd) && requestedEnd > startTime
+                            ? Math.min(requestedEnd, duration)
+                            : duration;
+                        if (!Number.isFinite(duration) || endTime <= startTime) return;
+                        const progress = Number(seekSlider.value) / 1000;
+                        vid.currentTime = startTime + progress * (endTime - startTime);
+                    });
+                    vid.addEventListener('timeupdate', updateSeekProgress);
+                    vid.addEventListener('loadedmetadata', updateSeekProgress);
+                    vid.addEventListener('durationchange', updateSeekProgress);
+                    vid.addEventListener('seeked', updateSeekProgress);
+                }
 
-                        // Trigger Like automatically if not already liked
-                        const uid = auth.currentUser ? auth.currentUser.uid : null;
-                        if (uid) {
-                            const flick = flicks.find(f => f.id === flickId);
-                            const likes = Array.isArray(flick.likes) ? flick.likes : [];
-                            if (!likes.includes(uid)) {
-                                const likeBtn = document.querySelector(`#flick-item-${flickId} .action-btn`);
-                                if (likeBtn) window.likeFlick(flickId, likeBtn);
-                            }
-                        }
-                    } else {
-                        lastTapAt = now;
-                        if (vid.muted) {
-                            vid.muted = false;
-                            flicksGlobalMuted = false;
-                            vid.play().catch(error => console.warn("Flick playback with audio was blocked:", error));
-                        } else if (vid.paused) {
-                            vid.play().catch(error => console.warn("Flick playback was blocked:", error));
+                bindPinchControlsToggle(flickItem, vid, 'flick-controls-hidden');
+
+                let lastTapAt = 0;
+                let singleTapTimer = null;
+                let playbackIndicatorTimer = null;
+                const showPlaybackState = () => {
+                    if (!playbackIndicator) return;
+                    clearTimeout(playbackIndicatorTimer);
+                    playbackIndicator.textContent = vid.paused ? '▶' : 'Ⅱ';
+                    playbackIndicator.classList.toggle('is-paused', vid.paused);
+                    playbackIndicator.classList.add('is-visible');
+                    if (!vid.paused) {
+                        playbackIndicatorTimer = setTimeout(() => {
+                            playbackIndicator.classList.remove('is-visible');
+                        }, 650);
+                    }
+                };
+                const triggerDoubleTapLike = () => {
+                    const flickId = vid.dataset.id;
+                    vid.play().catch(() => {});
+                    animateDoubleTapHeart(flickItem?.querySelector('.double-tap-heart'));
+                    const uid = auth.currentUser?.uid;
+                    const flick = flicks.find(item => item.id === flickId);
+                    const likes = Array.isArray(flick?.likes) ? flick.likes : [];
+                    if (uid && flick && !likes.includes(uid)) {
+                        const likeButton = document.querySelector(`#flick-item-${flickId} .action-btn`);
+                        if (likeButton) window.likeFlick(flickId, likeButton);
+                    }
+                };
+                vid.addEventListener('click', event => {
+                    if (vid._ignoreSpeedHoldClick) {
+                        vid._ignoreSpeedHoldClick = false;
+                        event.preventDefault();
+                        return;
+                    }
+                    if (vid.muted) {
+                        vid.muted = false;
+                        flicksGlobalMuted = false;
+                    }
+                    const now = Date.now();
+                    if (lastTapAt && now - lastTapAt < 300) {
+                        clearTimeout(singleTapTimer);
+                        singleTapTimer = null;
+                        lastTapAt = 0;
+                        triggerDoubleTapLike();
+                        return;
+                    }
+                    lastTapAt = now;
+                    singleTapTimer = setTimeout(() => {
+                        if (lastTapAt !== now) return;
+                        lastTapAt = 0;
+                        singleTapTimer = null;
+                        if (vid.paused) {
+                            vid.play().catch(error => console.warn('Flick playback was blocked:', error));
                         } else {
                             vid.pause();
                         }
-                    }
+                        showPlaybackState();
+                    }, 300);
                 });
+
+                bindEdgeHoldSpeedup(vid, speedIndicator);
             });
         }
 
@@ -2944,6 +3746,57 @@
                 } catch(err) { console.error(err); window.viyouAlert("Error submitting report."); }
                 btn.disabled = false; btn.innerText = 'Report';
     };
+
+        let keyboardSpeedVideo = null;
+        let keyboardSpeedOriginalRate = 1;
+        const getKeyboardActiveFlick = () => {
+            const videos = Array.from(document.querySelectorAll('#flicks-container .flick-item video'));
+            return videos.find(video => video.dataset.id === currentFlickId) ||
+                videos.find(video => !video.paused) ||
+                videos[0] ||
+                null;
+        };
+        const getKeyboardActiveVideo = () => currentFlicksMode === 'drama'
+            ? activeDramaSlide?.querySelector('.drama-slide-video') || null
+            : getKeyboardActiveFlick();
+        const releaseKeyboardSpeed = () => {
+            if (!keyboardSpeedVideo) return;
+            keyboardSpeedVideo.playbackRate = keyboardSpeedOriginalRate;
+            const indicator = keyboardSpeedVideo.closest('.flick-item, .drama-playlist-slide')?.querySelector('.flick-speed-indicator');
+            if (indicator) indicator.hidden = true;
+            keyboardSpeedVideo = null;
+        };
+
+        document.addEventListener('keydown', event => {
+            if (!['flicks', 'drama'].includes(currentFlicksMode) ||
+                event.altKey || event.ctrlKey || event.metaKey ||
+                (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+            const key = event.key.toLowerCase();
+            if (key === 'h' && !event.repeat) {
+                const video = getKeyboardActiveVideo();
+                const stage = video?.closest('.flick-item, .drama-playlist-slide');
+                if (!stage) return;
+                stage.classList.toggle(currentFlicksMode === 'drama' ? 'drama-controls-hidden' : 'flick-controls-hidden');
+                event.preventDefault();
+            } else if (key === 's' && !event.repeat && !keyboardSpeedVideo) {
+                keyboardSpeedVideo = getKeyboardActiveVideo();
+                if (!keyboardSpeedVideo) return;
+                keyboardSpeedOriginalRate = keyboardSpeedVideo.playbackRate || 1;
+                keyboardSpeedVideo.playbackRate = 2;
+                const indicator = keyboardSpeedVideo.closest('.flick-item, .drama-playlist-slide')?.querySelector('.flick-speed-indicator');
+                if (indicator) {
+                    indicator.hidden = false;
+                    indicator.textContent = '2×';
+                }
+                event.preventDefault();
+            }
+        });
+        document.addEventListener('keyup', event => {
+            if (event.key.toLowerCase() !== 's' || !keyboardSpeedVideo) return;
+            releaseKeyboardSpeed();
+            event.preventDefault();
+        });
+        window.addEventListener('blur', releaseKeyboardSpeed);
 
         // PC Keyboard Navigation (Up/Down Arrows)
         document.addEventListener('keydown', (e) => {

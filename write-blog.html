@@ -87,6 +87,11 @@
         .drama-remove-episode { border: 0; border-radius: 8px; padding: 6px 10px; background: rgba(239,68,68,0.15); color: #fca5a5; cursor: pointer; }
         #drama-validation-message { min-height: 1.4em; margin: 10px 0; color: #fca5a5; }
         .drama-thumbnail-preview { display: none; width: 90px; aspect-ratio: 9 / 16; margin-top: 10px; border-radius: 8px; object-fit: cover; border: 1px solid rgba(255,255,255,0.2); }
+        .drama-choice-fields { margin: 12px 0; padding: 14px; border: 1px solid rgba(245,158,11,.3); border-radius: 10px; background: rgba(245,158,11,.06); }
+        .drama-choice-fields[hidden] { display: none; }
+        .drama-choice-option { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.1); }
+        .drama-default-option { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 12px; color: #ddd; }
+        .drama-default-option label { display: flex; align-items: center; gap: 6px; }
     </style>
     <script>
         document.addEventListener('DOMContentLoaded', () => {
@@ -1196,6 +1201,97 @@
             durationStatus.textContent = 'Select a video to check its duration.';
             videoGroup.append(videoLabel, videoInput, durationStatus);
             card.appendChild(videoGroup);
+
+            const choiceToggleGroup = document.createElement('div');
+            choiceToggleGroup.className = 'form-group';
+            const choiceToggleLabel = document.createElement('label');
+            choiceToggleLabel.style.cssText = 'display:flex;align-items:center;gap:9px;cursor:pointer;';
+            const choiceToggle = document.createElement('input');
+            choiceToggle.type = 'checkbox';
+            choiceToggle.className = 'drama-choice-toggle';
+            choiceToggleLabel.append(choiceToggle, document.createTextNode('Add Viewer Choice (2 Videos)'));
+            choiceToggleGroup.appendChild(choiceToggleLabel);
+            card.appendChild(choiceToggleGroup);
+
+            const choiceFields = document.createElement('div');
+            choiceFields.className = 'drama-choice-fields';
+            choiceFields.hidden = true;
+            const questionGroup = document.createElement('div');
+            questionGroup.className = 'form-group';
+            const questionLabel = document.createElement('label');
+            questionLabel.textContent = 'Choice question (optional, max 60 characters)';
+            const questionInput = document.createElement('input');
+            questionInput.type = 'text';
+            questionInput.className = 'drama-choice-prompt';
+            questionInput.maxLength = 60;
+            questionInput.placeholder = 'What should happen next?';
+            questionGroup.append(questionLabel, questionInput);
+            choiceFields.appendChild(questionGroup);
+
+            const optionInputs = {};
+            ['A', 'B'].forEach(optionId => {
+                const option = document.createElement('div');
+                option.className = 'drama-choice-option';
+                const optionTitle = document.createElement('strong');
+                optionTitle.textContent = `Option ${optionId}`;
+                optionTitle.style.color = '#f59e0b';
+                const labelGroup = document.createElement('div');
+                labelGroup.className = 'form-group';
+                const label = document.createElement('label');
+                label.textContent = `Button label (required, max 25 characters)`;
+                const labelInput = document.createElement('input');
+                labelInput.type = 'text';
+                labelInput.className = `drama-choice-label-${optionId.toLowerCase()}`;
+                labelInput.maxLength = 25;
+                labelInput.required = false;
+                labelInput.placeholder = optionId === 'A' ? 'Option A' : 'Option B';
+                labelGroup.append(label, labelInput);
+                const fileGroup = document.createElement('div');
+                fileGroup.className = 'form-group';
+                const fileLabel = document.createElement('label');
+                fileLabel.textContent = `Option ${optionId} video (10 seconds - 3 minutes)`;
+                const fileInput = document.createElement('input');
+                fileInput.type = 'file';
+                fileInput.className = `drama-choice-file-${optionId.toLowerCase()}`;
+                fileInput.accept = 'video/mp4,video/webm,video/ogg,video/quicktime';
+                const status = document.createElement('p');
+                status.className = 'drama-duration-status';
+                status.textContent = `Select Option ${optionId} video to check its duration.`;
+                fileGroup.append(fileLabel, fileInput, status);
+                option.append(optionTitle, labelGroup, fileGroup);
+                choiceFields.appendChild(option);
+                optionInputs[optionId] = { labelInput, fileInput };
+            });
+
+            const defaultGroup = document.createElement('div');
+            defaultGroup.className = 'drama-default-option';
+            const defaultTitle = document.createElement('strong');
+            defaultTitle.textContent = 'Auto-play default:';
+            defaultTitle.style.color = '#f59e0b';
+            defaultGroup.appendChild(defaultTitle);
+            ['A', 'B'].forEach(optionId => {
+                const label = document.createElement('label');
+                const radio = document.createElement('input');
+                radio.type = 'radio';
+                radio.name = `drama-default-${episodeIndex}`;
+                radio.value = optionId;
+                radio.checked = optionId === 'A';
+                label.append(radio, document.createTextNode(`Option ${optionId}`));
+                defaultGroup.appendChild(label);
+            });
+            choiceFields.appendChild(defaultGroup);
+            card.appendChild(choiceFields);
+
+            choiceToggle.addEventListener('change', () => {
+                const enabled = choiceToggle.checked;
+                choiceFields.hidden = !enabled;
+                videoInput.required = !enabled;
+                videoInput.disabled = enabled;
+                Object.values(optionInputs).forEach(({ labelInput, fileInput }) => {
+                    labelInput.required = enabled;
+                    fileInput.required = enabled;
+                });
+            });
             dramaEpisodeList.appendChild(card);
             document.getElementById('drama-episode-count').textContent = `${dramaEpisodeList.children.length} videos added`;
             if (window.lucide) window.lucide.createIcons();
@@ -1214,6 +1310,9 @@
                 card.querySelector('.drama-episode-title').previousElementSibling.textContent = `Video ${index + 1} Title`;
                 card.querySelector('.drama-episode-title').placeholder = `Optional — defaults to F-D EP.${index + 1}`;
                 card.querySelector('.drama-episode-file').previousElementSibling.textContent = `Video ${index + 1} (10 seconds - 3 minutes)`;
+                card.querySelectorAll('.drama-default-option input[type="radio"]').forEach(radio => {
+                    radio.name = `drama-default-${index}`;
+                });
             });
         }
 
@@ -1304,7 +1403,7 @@
         });
 
         dramaEpisodeList.addEventListener('change', async (event) => {
-            const input = event.target.closest('.drama-episode-file');
+            const input = event.target.closest('.drama-episode-file, .drama-choice-file-a, .drama-choice-file-b');
             if (!input) return;
             const status = input.parentElement.querySelector('.drama-duration-status');
             const file = input.files[0];
@@ -1357,7 +1456,20 @@
             const publishButton = document.getElementById('publish-drama-playlist');
             const episodes = cards.map((card) => ({
                 title: card.querySelector('.drama-episode-title').value.trim(),
-                file: card.querySelector('.drama-episode-file').files[0] || null
+                file: card.querySelector('.drama-episode-file').files[0] || null,
+                choiceEnabled: card.querySelector('.drama-choice-toggle').checked,
+                choicePrompt: card.querySelector('.drama-choice-prompt').value.trim(),
+                defaultOptionId: card.querySelector('.drama-default-option input:checked')?.value || 'A',
+                options: {
+                    A: {
+                        label: card.querySelector('.drama-choice-label-a').value.trim(),
+                        file: card.querySelector('.drama-choice-file-a').files[0] || null
+                    },
+                    B: {
+                        label: card.querySelector('.drama-choice-label-b').value.trim(),
+                        file: card.querySelector('.drama-choice-file-b').files[0] || null
+                    }
+                }
             }));
             episodes.forEach((episode, index) => {
                 if (!episode.title) episode.title = `F-D EP.${index + 1}`;
@@ -1378,9 +1490,20 @@
                 message.textContent = 'A Flicks Drama playlist needs at least 5 videos.';
                 return;
             }
-            const missingEpisode = episodes.findIndex((episode) => !episode.title || !episode.file);
-            if (missingEpisode !== -1) {
-                message.textContent = `Video ${missingEpisode + 1} needs both a title and a video file.`;
+            const invalidEpisodeIndex = episodes.findIndex(episode =>
+                !episode.title ||
+                (episode.choiceEnabled
+                    ? !episode.options.A.file || !episode.options.B.file ||
+                        !episode.options.A.label || !episode.options.B.label ||
+                        episode.options.A.label.length > 25 || episode.options.B.label.length > 25 ||
+                        episode.choicePrompt.length > 60 || !['A', 'B'].includes(episode.defaultOptionId)
+                    : !episode.file)
+            );
+            if (invalidEpisodeIndex !== -1) {
+                const invalidEpisode = episodes[invalidEpisodeIndex];
+                message.textContent = invalidEpisode.choiceEnabled
+                    ? `Episode ${invalidEpisodeIndex + 1} needs both option videos and labels (max 25 characters each).`
+                    : `Video ${invalidEpisodeIndex + 1} needs both a title and a video file.`;
                 return;
             }
             if (!auth.currentUser) {
@@ -1399,7 +1522,16 @@
                 const badWords = badWordsDoc.exists() && Array.isArray(badWordsDoc.data().badWords)
                     ? badWordsDoc.data().badWords
                     : [];
-                const playlistText = [playlistTitle, playlistDescription, ...episodes.map((episode) => episode.title)].join(' ').toLowerCase();
+                const playlistText = [
+                    playlistTitle,
+                    playlistDescription,
+                    ...episodes.flatMap(episode => [
+                        episode.title,
+                        episode.choicePrompt,
+                        episode.options.A.label,
+                        episode.options.B.label
+                    ])
+                ].join(' ').toLowerCase();
                 if (badWords.some((word) => word && new RegExp(`\\b${String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(playlistText))) {
                     message.textContent = 'Explicit language detected. Please update the playlist or video titles.';
                     return;
@@ -1408,17 +1540,32 @@
                 const validatedEpisodes = [];
                 for (let index = 0; index < episodes.length; index++) {
                     const episode = episodes[index];
-                    if (episode.file.type && !episode.file.type.startsWith('video/')) {
-                        throw new Error(`Video ${index + 1} is not a valid video file.`);
+                    if (episode.choiceEnabled) {
+                        for (const optionId of ['A', 'B']) {
+                            const option = episode.options[optionId];
+                            if (option.file.type && !option.file.type.startsWith('video/')) {
+                                throw new Error(`Episode ${index + 1}, Option ${optionId} is not a valid video file.`);
+                            }
+                            const metadata = await readDramaVideoMetadata(option.file);
+                            if (!isDramaVerticalRatio(metadata.width, metadata.height)) {
+                                throw new Error(`Episode ${index + 1}, Option ${optionId} must use a 9:16 vertical ratio.`);
+                            }
+                            if (metadata.duration < 10 || metadata.duration > 180) {
+                                throw new Error(`Episode ${index + 1}, Option ${optionId} must be between 10 seconds and 3 minutes.`);
+                            }
+                            option.duration = metadata.duration;
+                        }
+                    } else {
+                        const { duration, width, height } = await readDramaVideoMetadata(episode.file);
+                        if (!isDramaVerticalRatio(width, height)) {
+                            throw new Error(`Video ${index + 1} must use a 9:16 vertical ratio.`);
+                        }
+                        if (duration < 10 || duration > 180) {
+                            throw new Error(`Video ${index + 1} must be between 10 seconds and 3 minutes.`);
+                        }
+                        episode.duration = duration;
                     }
-                    const { duration, width, height } = await readDramaVideoMetadata(episode.file);
-                    if (!isDramaVerticalRatio(width, height)) {
-                        throw new Error(`Video ${index + 1} must use a 9:16 vertical ratio.`);
-                    }
-                    if (duration < 10 || duration > 180) {
-                        throw new Error(`Video ${index + 1} must be between 10 seconds and 3 minutes.`);
-                    }
-                    validatedEpisodes.push({ ...episode, duration });
+                    validatedEpisodes.push(episode);
                 }
 
                 const thumbnailDimensions = await readDramaImageDimensions(thumbnailFile);
@@ -1433,11 +1580,34 @@
                 const thumbnailUpload = await uploadBytesResumable(thumbnailRef, thumbnailFile, { contentType: thumbnailFile.type || 'image/jpeg' });
                 const thumbnailUrl = await getDownloadURL(thumbnailUpload.ref);
                 const uploadedEpisodes = [];
+                let uploadIndex = 0;
+                const uploadCount = validatedEpisodes.reduce(
+                    (total, episode) => total + (episode.choiceEnabled ? 2 : 1),
+                    0
+                );
                 for (let index = 0; index < validatedEpisodes.length; index++) {
-                    publishButton.innerHTML = `<i data-lucide="loader-circle"></i> Uploading video ${index + 1} of ${validatedEpisodes.length}...`;
-                    if (window.lucide) window.lucide.createIcons();
-                    const videoUrl = await uploadVideoToFirebase(validatedEpisodes[index].file, `Video ${index + 1} of ${validatedEpisodes.length} - `);
-                    uploadedEpisodes.push({ ...validatedEpisodes[index], videoUrl });
+                    const episode = { ...validatedEpisodes[index] };
+                    if (episode.choiceEnabled) {
+                        for (const optionId of ['A', 'B']) {
+                            uploadIndex++;
+                            publishButton.innerHTML = `<i data-lucide="loader-circle"></i> Uploading video ${uploadIndex} of ${uploadCount}...`;
+                            if (window.lucide) window.lucide.createIcons();
+                            episode.options[optionId].videoUrl = await uploadVideoToFirebase(
+                                episode.options[optionId].file,
+                                `Episode ${index + 1} Option ${optionId} - `
+                            );
+                        }
+                        episode.duration = episode.options[episode.defaultOptionId].duration;
+                    } else {
+                        uploadIndex++;
+                        publishButton.innerHTML = `<i data-lucide="loader-circle"></i> Uploading video ${uploadIndex} of ${uploadCount}...`;
+                        if (window.lucide) window.lucide.createIcons();
+                        episode.videoUrl = await uploadVideoToFirebase(
+                            episode.file,
+                            `Video ${index + 1} of ${validatedEpisodes.length} - `
+                        );
+                    }
+                    uploadedEpisodes.push(episode);
                 }
 
                 const playlistRef = doc(collection(db, 'playlists'));
@@ -1447,6 +1617,19 @@
                     const batch = writeBatch(db);
                     uploadedEpisodes.slice(offset, offset + 450).forEach((episode, batchIndex) => {
                         const episodeNumber = offset + batchIndex + 1;
+                        const videoUrl = episode.choiceEnabled
+                            ? episode.options[episode.defaultOptionId].videoUrl
+                            : episode.videoUrl;
+                        const options = episode.choiceEnabled
+                            ? Object.fromEntries(['A', 'B'].map(optionId => [optionId, {
+                                id: optionId,
+                                label: episode.options[optionId].label,
+                                videoUrl: episode.options[optionId].videoUrl,
+                                thumbnailUrl,
+                                duration: episode.options[optionId].duration,
+                                votesCount: 0
+                            }]))
+                            : null;
                         batch.set(episodeRefs[episodeNumber - 1], {
                             id: episodeRefs[episodeNumber - 1].id,
                             playlistId: playlistRef.id,
@@ -1456,13 +1639,19 @@
                             searchKeywords: buildSearchKeywords(episode.title, contentCategory),
                             category: 'Flicks Drama',
                             contentCategory,
-                            type: 'flicks-drama',
                             isDramaEpisode: true,
-                            video: episode.videoUrl,
+                            video: videoUrl,
+                            videoUrl,
                             duration: episode.duration,
                             authorUid: auth.currentUser.uid,
                             authorName,
-                            createdAt
+                            createdAt,
+                            type: episode.choiceEnabled ? 'choice' : 'normal',
+                            ...(episode.choiceEnabled ? {
+                                choicePrompt: episode.choicePrompt,
+                                defaultOptionId: episode.defaultOptionId,
+                                options
+                            } : {})
                         });
                     });
                     await batch.commit();
@@ -1483,7 +1672,8 @@
                     coverImage: thumbnailUrl,
                     type: 'flicks-drama',
                     episodeCount: uploadedEpisodes.length,
-                    firstEpisodeId: episodeRefs[0].id
+                    firstEpisodeId: episodeRefs[0].id,
+                    hasInteractiveEpisodes: uploadedEpisodes.some(episode => episode.choiceEnabled)
                 });
 
                 showToast('Flicks Drama playlist published successfully!', 'success');

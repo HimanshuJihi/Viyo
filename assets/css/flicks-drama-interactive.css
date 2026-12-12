@@ -1,0 +1,255 @@
+.drama-interactive-badge,
+.drama-episode-list-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    margin: 6px 6px 0 0;
+    padding: 5px 10px;
+    border: 1px solid rgba(255, 255, 255, .24);
+    border-radius: 999px;
+    color: #fff;
+    background: rgba(15, 15, 15, .66);
+    font: inherit;
+    font-size: .75rem;
+    font-weight: 700;
+    backdrop-filter: blur(10px);
+}
+
+.drama-interactive-badge {
+    border-color: rgba(245, 158, 11, .65);
+    color: #fbbf24;
+}
+
+.drama-interactive-badge[hidden],
+.drama-choice-overlay[hidden],
+.drama-choice-progress[hidden],
+.drama-choice-buttons[hidden],
+.drama-choice-alternate-button[hidden] {
+    display: none;
+}
+
+.drama-episode-list-button {
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+.drama-slide-overlay > :not(.drama-episode-list-button),
+.drama-slide-actions,
+.drama-custom-controls,
+.drama-choice-overlay,
+.drama-ad-overlay,
+.drama-login-gate {
+    transition: opacity .2s ease, visibility .2s ease;
+}
+
+.drama-playlist-slide.drama-controls-hidden .drama-slide-overlay > :not(.drama-episode-list-button),
+.drama-playlist-slide.drama-controls-hidden .drama-slide-actions,
+.drama-playlist-slide.drama-controls-hidden .drama-custom-controls,
+.drama-playlist-slide.drama-controls-hidden .drama-choice-overlay,
+.drama-playlist-slide.drama-controls-hidden .drama-ad-overlay,
+.drama-playlist-slide.drama-controls-hidden .drama-login-gate {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.drama-playlist-slide.drama-controls-hidden .drama-episode-list-button {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+.drama-choice-overlay {
+    position: absolute;
+    z-index: 20;
+    left: 50%;
+    bottom: max(25%, calc(env(safe-area-inset-bottom) + 125px));
+    width: min(68%, 390px);
+    box-sizing: border-box;
+    padding: 14px;
+    transform: translateX(-50%);
+    border: 1px solid rgba(255, 255, 255, .2);
+    border-radius: 18px;
+    color: #fff;
+    background: rgba(12, 14, 19, .82);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .45);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    pointer-events: auto;
+}
+
+.drama-choice-question {
+    display: block;
+    margin-bottom: 10px;
+    font-size: 1rem;
+    line-height: 1.35;
+    text-align: center;
+}
+
+.drama-choice-progress {
+    height: 3px;
+    margin: 0 0 11px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, .2);
+}
+
+.drama-choice-progress-fill {
+    width: 0;
+    height: 100%;
+    background: #f59e0b;
+    transition: width 80ms linear;
+}
+
+.drama-choice-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 9px;
+}
+
+.drama-choice-option-button,
+.drama-choice-alternate-button {
+    position: relative;
+    min-width: 0;
+    min-height: 48px;
+    overflow: hidden;
+    padding: 10px;
+    border: 1px solid rgba(255, 255, 255, .25);
+    border-radius: 12px;
+    color: #fff;
+    background: rgba(255, 255, 255, .12);
+    font: inherit;
+    font-size: .82rem;
+    font-weight: 700;
+    cursor: pointer;
+    isolation: isolate;
+}
+
+.drama-choice-option-button:disabled {
+    cursor: default;
+}
+
+.drama-choice-vote-fill {
+    position: absolute;
+    z-index: -1;
+    inset: 0 auto 0 0;
+    width: 0;
+    background: rgba(245, 158, 11, .56);
+    transition: width 220ms ease;
+}
+
+.drama-choice-label {
+    overflow-wrap: anywhere;
+}
+
+.drama-choice-percent {
+    display: block;
+    margin-top: 3px;
+    color: #fde68a;
+}
+
+.drama-choice-status {
+    display: block;
+    min-height: 1em;
+    margin-top: 8px;
+    color: #d1d5db;
+    font-size: .72rem;
+    text-align: center;
+}
+
+.drama-choice-alternate-button {
+    display: block;
+    width: 100%;
+    border-color: rgba(245, 158, 11, .7);
+    background: rgba(245, 158, 11, .22);
+}
+
+.drama-episode-drawer-backdrop {
+    position: fixed;
+    z-index: 10010;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px;
+    box-sizing: border-box;
+    background: rgba(0, 0, 0, .62);
+}
+
+.drama-episode-drawer {
+    width: min(100%, 560px);
+    max-height: min(76dvh, 680px);
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 18px 18px 10px 10px;
+    color: #fff;
+    background: #111318;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, .48);
+}
+
+.drama-episode-drawer-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 15px 17px;
+    border-bottom: 1px solid rgba(255, 255, 255, .1);
+}
+
+.drama-episode-drawer-heading button {
+    border: 0;
+    color: #fff;
+    background: transparent;
+    font-size: 1.7rem;
+    cursor: pointer;
+}
+
+.drama-episode-drawer-list {
+    max-height: calc(min(76dvh, 680px) - 60px);
+    overflow-y: auto;
+    padding: 8px 14px max(16px, env(safe-area-inset-bottom));
+}
+
+.drama-episode-drawer-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 12px 3px;
+    border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+
+.drama-episode-branch-icon {
+    color: #fbbf24;
+    font-size: .75rem;
+}
+
+.drama-episode-track-button {
+    min-height: 40px;
+    padding: 8px 11px;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 9px;
+    color: #eee;
+    background: rgba(255, 255, 255, .055);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.drama-episode-track-button.watched {
+    border-color: rgba(16, 185, 129, .42);
+    color: #a7f3d0;
+}
+
+@media (min-width: 700px) {
+    .drama-choice-overlay {
+        bottom: 25%;
+    }
+
+    .drama-episode-drawer-backdrop {
+        align-items: center;
+    }
+
+    .drama-episode-drawer {
+        border-radius: 18px;
+    }
+}

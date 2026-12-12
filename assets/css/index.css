@@ -1029,8 +1029,15 @@ body {
 /* Story viewer stays above navigation and keeps every action visible. */
 #story-viewer-modal { z-index: 5000 !important; padding: 12px !important; overflow: hidden !important; }
 #story-viewer-modal .close-lightbox { top: 12px; right: 14px; z-index: 40; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: rgba(0,0,0,.5); font-size: 28px; }
-#story-viewer-content { width: min(94vw, 460px) !important; height: min(96dvh, 860px) !important; max-width: none !important; max-height: none !important; padding: 10px !important; border: 1px solid rgba(255,255,255,.14); border-radius: 18px !important; background: #101315 !important; box-shadow: 0 22px 70px rgba(0,0,0,.65); }
-#story-viewer-content .story-media-stage { flex: 1 1 auto; min-height: 0 !important; height: auto !important; margin: 0 !important; border-radius: 12px !important; }
+#story-viewer-content { width: min(94vw, 460px) !important; height: min(96dvh, 860px) !important; max-width: none !important; max-height: none !important; min-height: 0; padding: 10px !important; border: 1px solid rgba(255,255,255,.14); border-radius: 18px !important; background: #101315 !important; box-shadow: 0 22px 70px rgba(0,0,0,.65); }
+#story-viewer-content .story-media-stage { flex: 0 0 auto; width: min(100%, calc((min(96dvh, 860px) - 138px) * .5625)); aspect-ratio: 9 / 16; min-height: 0 !important; height: auto !important; margin: 0 auto !important; border: 1px solid rgba(255,255,255,.08); border-radius: 14px !important; box-shadow: 0 12px 35px rgba(0,0,0,.35); }
+#stories-reel .story-item { min-width: 72px; padding: 3px 2px 6px; border-radius: 12px; transition: background .2s ease, transform .2s ease; }
+#stories-reel .story-item:hover { background: rgba(255,255,255,.055); transform: translateY(-2px); }
+#stories-reel .story-ring, #stories-reel .story-ring-empty { padding: 3px; box-shadow: 0 3px 12px rgba(0,0,0,.24); }
+#stories-reel .story-ring img, #stories-reel .story-ring-empty img { border: 2px solid #101315; }
+#stories-reel .story-item p { max-width: 72px; margin-top: 5px; font-size: .72rem; font-weight: 500; }
+#stories-reel .add-story-badge { display: grid; place-items: center; padding: 0; line-height: 1; }
+#stories-reel .add-story-badge:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 /* Keep authentication usable above the mobile navigation and within short viewports. */
 #login-modal.login-modal {
@@ -1164,7 +1171,7 @@ body {
 }
 #story-viewer-content .story-media-stage > img,
 #story-viewer-content .story-media-stage > video { width: auto !important; height: auto !important; max-width: 100% !important; max-height: 100% !important; object-fit: contain !important; }
-#story-viewer-content .story-action-dock { position: static !important; width: 100% !important; flex: 0 0 auto; padding: 8px 2px 2px; box-sizing: border-box; }
+#story-viewer-content .story-action-dock { position: relative !important; z-index: 20; width: 100% !important; flex: 0 0 auto; padding: 8px 2px 2px; box-sizing: border-box; }
 #story-viewer-content .story-action-dock button { min-height: 38px; }
 #story-viewer-content .story-action-dock input { min-width: 0; }
 #story-viewer-content .story-reply-composer { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 5px 4px 14px; border: 1px solid rgba(255,255,255,.2); border-radius: 24px; background: rgba(255,255,255,.12); box-sizing: border-box; }
@@ -1182,7 +1189,8 @@ body {
 #user-list-content .story-user-list-item img { width: 42px !important; height: 42px !important; border: 0 !important; }
 @media (max-width: 600px) {
     #story-viewer-modal { padding: 0 !important; }
-    #story-viewer-content { width: 100% !important; height: 100dvh !important; border: 0; border-radius: 0 !important; padding: 8px !important; }
+    #story-viewer-content { width: 100% !important; height: 100dvh !important; border: 0; border-radius: 0 !important; padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom)) !important; }
+    #story-viewer-content .story-media-stage { width: min(100%, calc((100dvh - 138px) * .5625)); }
     #story-viewer-content .story-media-stage { border-radius: 10px !important; }
     #story-viewer-content .story-action-dock { padding-bottom: max(4px, env(safe-area-inset-bottom)); }
     #story-viewer-content .story-reply-composer { min-height: 46px; }

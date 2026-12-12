@@ -571,10 +571,11 @@
             try {
                 const userDocRef = doc(db, "users", user.uid);
                 const userDocSnap = await getDoc(userDocRef);
+                const tokenResult = await user.getIdTokenResult();
+                isViewerAdmin = tokenResult.claims.superAdmin === true;
                 if (userDocSnap.exists()) {
                     viewerData = userDocSnap.data();
                     window.currentUserData = viewerData;
-                    isViewerAdmin = viewerData.isAdmin === true;
                 }
                 let themeToApply = 'dark'; // default
                 if (viewerData.theme) {

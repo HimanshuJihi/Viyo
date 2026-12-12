@@ -28,6 +28,10 @@
         .capture-ring { width: 80px; height: 80px; border-radius: 50%; border: 4px solid white; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 2px; }
         .capture-btn { width: 100%; height: 100%; background: white; border-radius: 50%; transition: transform 0.2s; }
         .capture-ring:active .capture-btn { transform: scale(0.85); }
+        .text-story-btn { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 12px; border: 1px solid rgba(255,255,255,.55); border-radius: 22px; background: rgba(0,0,0,.45); color: white; font: 600 .85rem 'Outfit', sans-serif; cursor: pointer; backdrop-filter: blur(8px); }
+        .text-story-btn svg { width: 18px; height: 18px; }
+        .text-story-btn:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+        @media (max-width: 380px) { .bottom-bar { padding: 0 16px; } .text-story-btn { padding: 0 9px; } }
         
         /* --- Editor UI --- */
         #editor-bg { width: 100%; height: 100%; object-fit: cover; }
@@ -97,6 +101,7 @@
                 <div class="capture-btn"></div>
             </div>
             
+            <button class="text-story-btn" type="button" onclick="window.startTextStory()" aria-label="Create a text-only story"><i data-lucide="type"></i><span>Text</span></button>
             <button class="icon-btn" onclick="switchCamera()"><i data-lucide="refresh-cw"></i></button>
         </div>
     </div>
@@ -716,6 +721,7 @@
         window.takeSnapshot = () => {
             window.isStoryVideo = false;
             window.storyVideoBlob = null;
+            window.isTextOnlyStory = false;
             const canvas = document.createElement('canvas');
             canvas.width = video.videoWidth;
             canvas.height = video.videoHeight;
@@ -741,6 +747,36 @@
             }
         };
 
+        window.isTextOnlyStory = false;
+        window.startTextStory = () => {
+            window.isStoryVideo = false;
+            window.storyVideoBlob = null;
+            window.isTextOnlyStory = true;
+            currentFilterIdx = 0;
+            document.getElementById('editor-bg-video').pause();
+            document.getElementById('editor-bg-video').removeAttribute('src');
+            document.getElementById('editor-bg-video').style.display = 'none';
+            document.getElementById('editor-bg').style.display = 'block';
+            document.getElementById('editor-bg').style.filter = 'none';
+            document.getElementById('text-canvas').innerHTML = '';
+            document.getElementById('editor-bg-audio').pause();
+
+            const background = document.createElement('canvas');
+            background.width = 720;
+            background.height = 1280;
+            const context = background.getContext('2d');
+            const gradient = context.createLinearGradient(0, 0, 720, 1280);
+            gradient.addColorStop(0, '#173f46');
+            gradient.addColorStop(0.52, '#503653');
+            gradient.addColorStop(1, '#a35b52');
+            context.fillStyle = gradient;
+            context.fillRect(0, 0, background.width, background.height);
+            document.getElementById('editor-bg').src = background.toDataURL('image/jpeg', 0.9);
+            document.getElementById('camera-layer').classList.add('hidden');
+            document.getElementById('editor-layer').classList.remove('hidden');
+            window.openTextEditor();
+        };
+
         window.resetCamera = () => {
             document.getElementById('editor-layer').classList.add('hidden');
             document.getElementById('camera-layer').classList.remove('hidden');
@@ -751,6 +787,7 @@
             document.getElementById('editor-bg-video').src = '';
             window.isStoryVideo = false;
             window.storyVideoBlob = null;
+            window.isTextOnlyStory = false;
         };
 
         document.getElementById('gallery-input').addEventListener('change', (e) => {
@@ -759,6 +796,7 @@
             if (file.type.startsWith('video/')) {
                 window.isStoryVideo = true;
                 window.storyVideoBlob = file;
+                window.isTextOnlyStory = false;
                 const videoUrl = URL.createObjectURL(file);
                 document.getElementById('editor-bg').style.display = 'none';
                 const edVid = document.getElementById('editor-bg-video');
@@ -770,6 +808,7 @@
             } else {
                 window.isStoryVideo = false;
                 window.storyVideoBlob = null;
+                window.isTextOnlyStory = false;
                 const reader = new FileReader();
                 reader.onload = (ev) => {
                     document.getElementById('editor-bg').src = ev.target.result;
@@ -1013,6 +1052,14 @@
         }
 
         window.postStory = async () => {
+            if (window.isTextOnlyStory &&
+                !document.querySelector('.draggable-text') &&
+                !document.querySelector('.draggable-sticker')) {
+                alert("Add some text to your story before sharing.");
+                window.openTextEditor();
+                return;
+            }
+
             const user = auth.currentUser || await authReady;
             if (!user) {
                 alert("Please login to post a story!");
@@ -1145,7 +1192,7 @@
 
                 const finalDataUrl = window.isStoryVideo ? canvas.toDataURL('image/png') : await compressStoryImage(canvas, 100 * 1024);
 
-                // 2. Upload to Storage with better error handling
+                // 2. Store media; text-only artwork stays inline in the story document.
                 const uid = user.uid;
                 const ts = Date.now();
                 let downloadUrl = null;
@@ -1153,7 +1200,9 @@
                 let storyDrawingUrl = null;
                 
                 try {
-                    if (window.isStoryVideo && window.storyVideoBlob) {
+                    if (window.isTextOnlyStory) {
+                        downloadUrl = finalDataUrl;
+                    } else if (window.isStoryVideo && window.storyVideoBlob) {
                         const ext = window.storyVideoBlob.type.includes('mp4') ? 'mp4' : 'webm';
                         const videoRef = ref(storage, `stories/${uid}_${ts}_vid.${ext}`);
                         await uploadBytes(videoRef, window.storyVideoBlob);
@@ -1175,7 +1224,7 @@
                         if (!window.isStoryVideo && finalDataUrl.length <= 900000) {
                             downloadUrl = finalDataUrl;
                         } else {
-                            alert("Storage permission denied. Image/text stories need Firestore fallback, while video stories require Firebase Storage.");
+                            alert("Storage permission denied. Image stories need Firebase Storage or a small Firestore fallback; video stories require Firebase Storage.");
                             return;
                         }
                     } else if (storageErr.code === 'storage/retry-limit-exceeded') {
@@ -1218,7 +1267,7 @@
                         volume: 1
                     }] : null,
                     texts: finalTexts, mediaOverlays: [],
-                    mentionedUids: mentionedUids, mentionMap: mentionMap, timestamp: new Date().toISOString(), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), likes: [], viewers: []
+                    mentionedUids: mentionedUids, mentionMap: mentionMap, timestamp: new Date().toISOString(), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(), likes: [], viewers: [], viewedByUids: []
                 };
 
                 await addDoc(collection(db, "stories"), storyPayload);

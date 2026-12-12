@@ -1,12 +1,26 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function canManagePromotions() {
+    function hasCurrentAdminRole() {
       return request.auth != null &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true ||
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data
-            .get('adminPermissions', {}).get('canAccessPromotions', false) == true);
+        exists(/databases/$(database)/documents/adminRoles/$(request.auth.uid)) &&
+        request.auth.token.get('adminRoleVersion', -1) ==
+          get(/databases/$(database)/documents/adminRoles/$(request.auth.uid))
+            .data.get('version', -2);
+    }
+
+    function canAccessAdminPermission(permission) {
+      return request.auth != null &&
+        (isAdminUser() ||
+          (hasCurrentAdminRole() &&
+            get(/databases/$(database)/documents/adminRoles/$(request.auth.uid))
+              .data.get('role', '') == 'team_member' &&
+            request.auth.token.get('teamMember', false) == true &&
+            request.auth.token.get('teamPermissions', {}).get(permission, false) == true));
+    }
+
+    function canManagePromotions() {
+      return canAccessAdminPermission('canAccessPromotions');
     }
 
     function ownsPromotionBlog(blogId) {
@@ -42,6 +56,107 @@ service cloud.firestore {
         exists(episodePath) &&
         (get(episodePath).data.get('authorUid', '') == creatorUid ||
           get(playlistPath).data.get('authorUid', '') == creatorUid);
+    }
+
+    function isAdminUser() {
+      return request.auth != null &&
+        request.auth.token.get('superAdmin', false) == true &&
+        hasCurrentAdminRole() &&
+        get(/databases/$(database)/documents/adminRoles/$(request.auth.uid))
+          .data.get('role', '') == 'superadmin';
+    }
+
+    function ownsDramaPlaylist(playlistId) {
+      let playlistPath = /databases/$(database)/documents/playlists/$(playlistId);
+      return request.auth != null &&
+        exists(playlistPath) &&
+        get(playlistPath).data.get('authorUid', '') == request.auth.uid;
+    }
+
+    function isValidChoiceVoteCounterUpdate(playlistId, episodeId) {
+      let votePath = /databases/$(database)/documents/playlists/$(playlistId)/episodes/$(episodeId)/choiceVotes/$(request.auth.uid);
+      let oldA = resource.data.get('options', {}).get('A', {}).get('votesCount', 0);
+      let oldB = resource.data.get('options', {}).get('B', {}).get('votesCount', 0);
+      let newA = request.resource.data.get('options', {}).get('A', {}).get('votesCount', 0);
+      let newB = request.resource.data.get('options', {}).get('B', {}).get('votesCount', 0);
+      return request.auth != null &&
+        resource.data.get('type', 'normal') == 'choice' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['options']) &&
+        request.resource.data.options.A.diff(resource.data.options.A)
+          .affectedKeys().hasOnly(['votesCount']) &&
+        request.resource.data.options.B.diff(resource.data.options.B)
+          .affectedKeys().hasOnly(['votesCount']) &&
+        !exists(votePath) &&
+        existsAfter(votePath) &&
+        ((getAfter(votePath).data.get('optionId', '') == 'A' &&
+            newA == oldA + 1 && newB == oldB) ||
+          (getAfter(votePath).data.get('optionId', '') == 'B' &&
+            newB == oldB + 1 && newA == oldA));
+    }
+
+    function isValidDramaLikeUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let oldLikes = resource.data.get('likes', []);
+      let newLikes = request.resource.data.get('likes', []);
+      return request.auth != null &&
+        changed.hasOnly(['likes']) &&
+        oldLikes is list &&
+        newLikes is list &&
+        ((newLikes.hasAll(oldLikes) &&
+            newLikes.size() == oldLikes.size() + 1 &&
+            newLikes.hasAny([request.auth.uid]) &&
+            !oldLikes.hasAny([request.auth.uid])) ||
+          (oldLikes.hasAll(newLikes) &&
+            oldLikes.size() == newLikes.size() + 1 &&
+            oldLikes.hasAny([request.auth.uid]) &&
+            !newLikes.hasAny([request.auth.uid])));
+    }
+
+    function isValidDramaCounterIncrement(fieldName) {
+      let oldValue = resource.data.get(fieldName, 0);
+      let newValue = request.resource.data.get(fieldName, 0);
+      return request.auth != null &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([fieldName]) &&
+        oldValue is number &&
+        newValue == oldValue + 1;
+    }
+
+    function isValidDramaCommentCountIncrement() {
+      return request.auth != null &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount']) &&
+        request.resource.data.get('commentsCount', 0) ==
+          resource.data.get('commentsCount', 0) + 1;
+    }
+
+    function isValidDramaWatchTimeUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let oldValue = resource.data.get('audienceWatchSeconds', 0);
+      let newValue = request.resource.data.get('audienceWatchSeconds', 0);
+      return request.auth != null &&
+        changed.hasOnly(['audienceWatchSeconds', 'optionWatchSeconds']) &&
+        changed.hasAny(['audienceWatchSeconds']) &&
+        oldValue is number &&
+        newValue is number &&
+        newValue > oldValue &&
+        newValue - oldValue <= 60;
+    }
+
+    function isValidChoiceVote(playlistId, episodeId, voterUid) {
+      let episodePath = /databases/$(database)/documents/playlists/$(playlistId)/episodes/$(episodeId);
+      let oldA = get(episodePath).data.get('options', {}).get('A', {}).get('votesCount', 0);
+      let oldB = get(episodePath).data.get('options', {}).get('B', {}).get('votesCount', 0);
+      let newA = getAfter(episodePath).data.get('options', {}).get('A', {}).get('votesCount', 0);
+      let newB = getAfter(episodePath).data.get('options', {}).get('B', {}).get('votesCount', 0);
+      let optionId = request.resource.data.get('optionId', '');
+      return request.auth != null &&
+        request.auth.uid == voterUid &&
+        exists(episodePath) &&
+        get(episodePath).data.get('type', 'normal') == 'choice' &&
+        request.resource.data.keys().hasOnly(['optionId', 'votedAt']) &&
+        optionId in ['A', 'B'] &&
+        request.resource.data.get('votedAt', null) == request.time &&
+        ((optionId == 'A' && newA == oldA + 1 && newB == oldB) ||
+          (optionId == 'B' && newB == oldB + 1 && newA == oldA));
     }
 
     function isValidCreatorViewEvent() {
@@ -96,15 +211,43 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if true;
-      allow write: if request.auth != null &&
-        (request.auth.uid == userId ||
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true);
+      allow create: if request.auth != null &&
+        request.auth.uid == userId &&
+        !request.resource.data.keys().hasAny(['isAdmin', 'adminPermissions', 'isTeamMember']);
+      allow update: if isAdminUser() ||
+        (request.auth != null &&
+          request.auth.uid == userId &&
+          !request.resource.data.diff(resource.data).affectedKeys()
+            .hasAny(['isAdmin', 'adminPermissions', 'isTeamMember']));
+      allow delete: if isAdminUser();
+    }
+
+    match /adminRoles/{userId} {
+      allow read, write: if false;
+    }
+
+    match /adminSessions/{sessionId} {
+      allow read: if isAdminUser();
+      allow write: if false;
+    }
+
+    match /adminDailyActivity/{dailyActivityId} {
+      allow read: if isAdminUser();
+      allow write: if false;
+    }
+
+    match /adminActivityPresence/{userId} {
+      allow read, write: if false;
+    }
+
+    match /adminActivityEvents/{eventId} {
+      allow read: if isAdminUser();
+      allow write: if false;
     }
 
     match /settings/{document} {
       allow read: if true;
-      allow write: if request.auth != null &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true;
+      allow write: if isAdminUser();
     }
 
     match /promotions/{promotionId} {
@@ -139,7 +282,27 @@ service cloud.firestore {
             (get(/databases/$(database)/documents/playlists/$(playlistId)).data.status == 'published' ||
               (get(/databases/$(database)/documents/playlists/$(playlistId)).data.type == 'flicks-drama-building' &&
                 get(/databases/$(database)/documents/playlists/$(playlistId)).data.status == 'building')));
-        allow write: if request.auth != null;
+
+        allow create: if request.auth != null &&
+          request.resource.data.get('authorUid', '') == request.auth.uid;
+        allow update: if ownsDramaPlaylist(playlistId) || isAdminUser() ||
+          isValidChoiceVoteCounterUpdate(playlistId, episodeId) ||
+          isValidDramaLikeUpdate() ||
+          isValidDramaCounterIncrement('views') ||
+          isValidDramaCommentCountIncrement() ||
+          isValidDramaWatchTimeUpdate();
+        allow delete: if ownsDramaPlaylist(playlistId) || isAdminUser() ||
+          (request.auth != null && resource.data.get('authorUid', '') == request.auth.uid);
+
+        match /choiceVotes/{voterUid} {
+          allow read: if request.auth != null && request.auth.uid == voterUid;
+          allow create: if isValidChoiceVote(playlistId, episodeId, voterUid);
+          allow update, delete: if false;
+        }
+
+        match /comments/{commentId} {
+          allow read, write: if request.auth != null;
+        }
       }
     }
 
@@ -154,7 +317,12 @@ service cloud.firestore {
     match /{collectionName}/{document=**} {
       allow read, write: if request.auth != null &&
         collectionName != 'blogs' && collectionName != 'promotions' &&
-        collectionName != 'creatorViewEvents';
+        collectionName != 'creatorViewEvents' && collectionName != 'playlists' &&
+        collectionName != 'users' && collectionName != 'adminRoles' &&
+        collectionName != 'settings' && collectionName != 'adminSessions' &&
+        collectionName != 'adminDailyActivity' &&
+        collectionName != 'adminActivityPresence' &&
+        collectionName != 'adminActivityEvents';
     }
   }
 }

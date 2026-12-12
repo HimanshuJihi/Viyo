@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Viyou.in</title>
-    
+
     <!-- SEO Meta Tags -->
     <meta name="description" content="Viyou.in - A modern social media platform for sharing posts, short videos, and connecting with creators worldwide. Join the global community and explore trending content.">
     <meta name="keywords" content="Social Media, Viyou.in, Creator Platform, Short Videos, Blogs, Networking, Content Sharing, Global Community, Trending Content, flicks,India's biggest and fastest short video platform, reels, shorts, user blogs, creator monetization, video sharing, content discovery, personalized recommendations, video engagement, social networking, online community, user-generated content, video trends, video feed, video categories, video search, video analytics, video reporting, video history, video playback speed, video quality settings, ad-supported platform, pre-roll ads, VAST ads, ad policies, content guidelines, short Drama, monetization policy, video monetization, creator support, video player features, custom controls, sleep timer, report content, feedback system, video suggestions, up next videos, video discovery, video sharing options, video engagement metrics, content moderation, community guidelines">
@@ -1106,7 +1106,7 @@
         </div>
     </div>
     <script type="module">
-        import { getFirestore, collection, getDocs, doc, updateDoc, deleteDoc, getDoc, query, orderBy, arrayUnion, arrayRemove, addDoc, where, onSnapshot, limit, startAfter, setDoc, writeBatch, serverTimestamp, increment, deleteField, runTransaction } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, getDocs, doc, updateDoc, deleteDoc, getDoc, query, orderBy, arrayUnion, arrayRemove, addDoc, where, onSnapshot, limit, startAfter, setDoc, writeBatch, serverTimestamp, increment, deleteField, runTransaction, Timestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
         import { getAuth, signInWithPopup, GoogleAuthProvider, signOut, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, updateProfile, deleteUser, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
         import { getStorage, ref, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-storage.js";
         import { db, auth, storage } from "./firebase-config.js";
@@ -2238,7 +2238,6 @@
         let viewedBlogsInSession = new Set(); // For view tracking
         let viewedStories = JSON.parse(localStorage.getItem('viewed_stories') || '[]');
         window.currentStoryAudio = null;
-        window.storyViewTimer = null; // Timer for 3-second story view logic
         
         window.toggleWatchCommentsLimit = function() {
             window.showAllWatchComments = !window.showAllWatchComments;
@@ -2578,9 +2577,12 @@
                 resetAndLoadBlogs();
                 return true;
             }
-            if (view === 'profile' && urlParams.get('uid')) {
-                window.navigateTo('profile', null, urlParams.get('uid'));
-                return true;
+            if (view === 'profile') {
+                const profileUid = urlParams.get('uid') || auth.currentUser?.uid;
+                if (profileUid) {
+                    window.navigateTo('profile', null, profileUid);
+                    return true;
+                }
             }
             if (view === 'messages') {
                 window.navigateTo('messages', null);
@@ -5623,83 +5625,96 @@
         window.currentStory = null;
 
         window.viewerPlaybackLoop = function(now) {
+            if (window.storyViewerPaused) {
+                window.viewerLastFrameTime = now;
+                window.viewerAnimationFrameId = requestAnimationFrame(window.viewerPlaybackLoop);
+                return;
+            }
             if (!window.viewerLastFrameTime) window.viewerLastFrameTime = now;
             const dt = now - window.viewerLastFrameTime;
             window.viewerLastFrameTime = now;
             
             window.viewerTimelineTime += dt;
-            const totalDuration = window.currentStoryTimeline.reduce((sum, clip) => sum + clip.duration, 0);
-            
-            const progressEl = document.getElementById('viewer-progress-bar');
-            if (progressEl) {
-                progressEl.style.width = `${Math.min(100, (window.viewerTimelineTime / totalDuration) * 100)}%`;
+            const hasTimeline = Array.isArray(window.currentStoryTimeline) &&
+                window.currentStoryTimeline.length > 0;
+            const storyVideo = document.getElementById('viewer-story-video');
+            let totalDuration = hasTimeline
+                ? window.currentStoryTimeline.reduce((sum, clip) => sum + clip.duration, 0)
+                : 5000;
+            let elapsed = window.viewerTimelineTime;
+            if (!hasTimeline && storyVideo && Number.isFinite(storyVideo.duration) && storyVideo.duration > 0) {
+                totalDuration = storyVideo.duration * 1000;
+                elapsed = storyVideo.currentTime * 1000;
             }
-            
-            if (window.viewerTimelineTime >= totalDuration) {
-                // Timeline finished! Auto-advance to the next story
+            const progress = totalDuration > 0
+                ? Math.min(100, (elapsed / totalDuration) * 100)
+                : 0;
+            const progressEl = document.getElementById('viewer-progress-bar');
+            if (progressEl) progressEl.style.width = `${progress}%`;
+            if (elapsed >= totalDuration) {
                 window.nextStory();
                 return;
             }
-            
-            let accumulatedTime = 0;
-            let activeClip = null;
-            let localTime = 0;
-            
-            for (let clip of window.currentStoryTimeline) {
-                if (window.viewerTimelineTime >= accumulatedTime && window.viewerTimelineTime < accumulatedTime + clip.duration) {
-                    activeClip = clip;
-                    localTime = window.viewerTimelineTime - accumulatedTime;
-                    break;
+
+            if (hasTimeline) {
+                let accumulatedTime = 0;
+                let activeClip = null;
+                let localTime = 0;
+                for (let clip of window.currentStoryTimeline) {
+                    if (window.viewerTimelineTime >= accumulatedTime &&
+                        window.viewerTimelineTime < accumulatedTime + clip.duration) {
+                        activeClip = clip;
+                        localTime = window.viewerTimelineTime - accumulatedTime;
+                        break;
+                    }
+                    accumulatedTime += clip.duration;
                 }
-                accumulatedTime += clip.duration;
-            }
             
-            if (activeClip) {
-                const imgEl = document.getElementById('viewer-media-img');
-                const vidEl = document.getElementById('viewer-media-vid');
+                if (activeClip) {
+                    const imgEl = document.getElementById('viewer-media-img');
+                    const vidEl = document.getElementById('viewer-media-vid');
                 
-                let changedClip = false;
-                if (activeClip.id !== window.viewerLastActiveClipId) {
-                    changedClip = true;
-                    window.viewerLastActiveClipId = activeClip.id;
-                }
-
-                const applyTransitionViewer = (el) => {
-                    if (changedClip && window.currentStory) {
-                        const transClass = window.currentStory.mediaTransition || 'none';
-                        el.classList.remove('trans-fade', 'trans-slide-left', 'trans-slide-up', 'trans-zoom-in');
-                        void el.offsetWidth; // Trigger CSS reflow
-                        if (transClass !== 'none') el.classList.add(transClass);
+                    let changedClip = false;
+                    if (activeClip.id !== window.viewerLastActiveClipId) {
+                        changedClip = true;
+                        window.viewerLastActiveClipId = activeClip.id;
                     }
-                };
 
-                if (imgEl && vidEl) {
-                    if (activeClip.type === 'image') {
-                        if (imgEl.src !== activeClip.src) { imgEl.src = activeClip.src; imgEl.style.display = 'block'; vidEl.style.display = 'none'; vidEl.pause(); }
-                        applyTransitionViewer(imgEl);
-                    } else if (activeClip.type === 'video') {
-                        if (vidEl.src !== activeClip.src) { vidEl.src = activeClip.src; imgEl.style.display = 'none'; vidEl.style.display = 'block'; vidEl.play().catch(e => {}); }
-                        applyTransitionViewer(vidEl);
-                        
-                        // Sync video timing with Start selection
-                        const expectedTime = (localTime / 1000) + (activeClip.mediaStart || 0);
-                        if (Math.abs(vidEl.currentTime - expectedTime) > 0.2) {
-                            vidEl.currentTime = expectedTime;
+                    const applyTransitionViewer = (el) => {
+                        if (changedClip && window.currentStory) {
+                            const transClass = window.currentStory.mediaTransition || 'none';
+                            el.classList.remove('trans-fade', 'trans-slide-left', 'trans-slide-up', 'trans-zoom-in');
+                            void el.offsetWidth;
+                            if (transClass !== 'none') el.classList.add(transClass);
                         }
+                    };
+
+                    if (imgEl && vidEl) {
+                        if (activeClip.type === 'image') {
+                            if (imgEl.src !== activeClip.src) { imgEl.src = activeClip.src; imgEl.style.display = 'block'; vidEl.style.display = 'none'; vidEl.pause(); }
+                            applyTransitionViewer(imgEl);
+                        } else if (activeClip.type === 'video') {
+                            if (vidEl.src !== activeClip.src) { vidEl.src = activeClip.src; imgEl.style.display = 'none'; vidEl.style.display = 'block'; vidEl.play().catch(e => {}); }
+                            applyTransitionViewer(vidEl);
+
+                            const expectedTime = (localTime / 1000) + (activeClip.mediaStart || 0);
+                            if (Math.abs(vidEl.currentTime - expectedTime) > 0.2) {
+                                vidEl.currentTime = expectedTime;
+                            }
                         
-                        // Sync volume
-                        vidEl.volume = activeClip.volume !== undefined ? activeClip.volume : 1;
+                            vidEl.volume = activeClip.volume !== undefined ? activeClip.volume : 1;
+                        }
+                    }
+            
+                    const wrapper = document.getElementById('viewer-media-wrapper');
+                    if (wrapper) {
+                        const scale = activeClip.scale || 1;
+                        const px = activeClip.panX || 0;
+                        const py = activeClip.panY || 0;
+                        const rot = activeClip.rotation || 0;
+                        wrapper.style.transform = `translate(${px}px, ${py}px) scale(${scale}) rotate(${rot}deg)`;
                     }
                 }
-            
-            const wrapper = document.getElementById('viewer-media-wrapper');
-            if (wrapper) {
-                const scale = activeClip.scale || 1;
-                const px = activeClip.panX || 0;
-                const py = activeClip.panY || 0;
-                const rot = activeClip.rotation || 0;
-                wrapper.style.transform = `translate(${px}px, ${py}px) scale(${scale}) rotate(${rot}deg)`;
-            }
             }
         
         // Sync Text Layers
@@ -6049,7 +6064,8 @@
                 return;
             }
 
-            const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+            const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+            const twentyFourHoursAgoIso = twentyFourHoursAgo.toISOString();
             
             try {
                 // Query for stories older than 24 hours
@@ -6132,6 +6148,23 @@
             }
         };
 
+        function getUniqueStoryViewers(storyData) {
+            const viewersByUid = new Map();
+            const viewers = Array.isArray(storyData.viewers) ? storyData.viewers : [];
+            viewers.forEach(viewer => {
+                const uid = typeof viewer === 'string' ? viewer : viewer?.uid;
+                if (!uid) return;
+                viewersByUid.set(uid, typeof viewer === 'string' ? { uid, name: 'User' } : viewer);
+            });
+            const viewedByUids = Array.isArray(storyData.viewedByUids) ? storyData.viewedByUids : [];
+            viewedByUids.forEach(uid => {
+                if (typeof uid === 'string' && uid && !viewersByUid.has(uid)) {
+                    viewersByUid.set(uid, { uid, name: 'User' });
+                }
+            });
+            return Array.from(viewersByUid.values());
+        }
+
         window.showStoryLikers = async function(storyId) {
             const modal = document.getElementById('user-list-modal');
             const title = document.getElementById('user-list-title');
@@ -6149,7 +6182,8 @@
                     return;
                 }
 
-                const likerUids = storySnap.data().likes || [];
+                const storedLikes = storySnap.data().likes;
+                const likerUids = Array.isArray(storedLikes) ? storedLikes : [];
 
                 if (likerUids.length === 0) {
                     content.innerHTML = '<p style="text-align:center; color:#aaa;">No one has liked this story yet.</p>';
@@ -6193,26 +6227,35 @@
             const uid = auth.currentUser.uid;
 
             try {
-                const docSnap = await getDoc(storyRef);
-                if (!docSnap.exists()) return;
+                const result = await runTransaction(db, async transaction => {
+                    const docSnap = await transaction.get(storyRef);
+                    if (!docSnap.exists()) return null;
 
-                const storyData = docSnap.data();
-                const likes = storyData.likes || [];
-                const isLiking = !likes.includes(uid);
+                    const storedLikes = docSnap.data().likes;
+                    const likes = Array.isArray(storedLikes) ? storedLikes : [];
+                    const isLiking = !likes.includes(uid);
+                    const updatedLikes = isLiking
+                        ? [...likes, uid]
+                        : likes.filter(likerUid => likerUid !== uid);
 
-                if (isLiking) {
-                    await updateDoc(storyRef, { likes: arrayUnion(uid) });
-                } else {
-                    await updateDoc(storyRef, { likes: arrayRemove(uid) });
+                    transaction.update(storyRef, {
+                        likes: isLiking ? arrayUnion(uid) : arrayRemove(uid)
+                    });
+                    return { isLiking, likes: updatedLikes };
+                });
+                if (!result) return;
+
+                if (window.currentStory && window.currentStory.id === storyId) {
+                    window.currentStory.likes = result.likes;
                 }
 
                 // Optimistic UI update
                 const likeButton = document.getElementById(`story-like-btn-${storyId}`);
                 const likeCount = document.getElementById(`story-like-count-${storyId}`);
                 if (likeButton && likeCount) {
-                    const newLikes = likes.length + (isLiking ? 1 : -1);
-                likeButton.innerHTML = isLiking ? '<i data-lucide="heart" class="lucide-fill" style="color: #ff0050;"></i>' : '<i data-lucide="heart" style="color: #ccc;"></i>';
-                    likeCount.innerText = newLikes;
+                    likeButton.innerHTML = result.isLiking ? '<i data-lucide="heart" class="lucide-fill" style="color: #ff0050;"></i>' : '<i data-lucide="heart" style="color: #ccc;"></i>';
+                    likeCount.innerText = result.likes.length;
+                    if (window.lucide) lucide.createIcons({ root: likeButton });
                 }
             } catch (e) {
                 console.error("Error liking story:", e);
@@ -6296,7 +6339,7 @@
                     return;
                 }
 
-                const viewers = storySnap.data().viewers || [];
+                const viewers = getUniqueStoryViewers(storySnap.data());
 
                 if (viewers.length === 0) {
                     content.innerHTML = '<p style="text-align:center; color:#aaa;">No one has viewed this story yet.</p>';
@@ -6679,7 +6722,10 @@
                     }
                     if (typeof window.renderWatchComments === 'function') window.renderWatchComments();
                     const changedUid = [...new Set([...previousFollowing, ...following])].find(id => previousFollowing.includes(id) !== following.includes(id));
-                    if (changedUid) window.syncFollowButtons(changedUid, following.includes(changedUid));
+                    if (changedUid) {
+                        window.syncFollowButtons(changedUid, following.includes(changedUid));
+                        void loadStories(auth.currentUser);
+                    }
                 }, (error) => console.warn("Following sync unavailable:", error.message));
 
                 const profileIconDiv = document.getElementById('bottom-nav-profile-icon');
@@ -11453,54 +11499,84 @@
         }
 
         // --- NEW: Story Functions ---
+        let storyLoadRequestId = 0;
         async function loadStories(user) {
             const reelContainer = document.getElementById('stories-reel-container');
             const reel = document.getElementById('stories-reel');
             if (!reel || !reelContainer) return;
 
+            const requestId = ++storyLoadRequestId;
             const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-            
-            let uidsToFetch = [...currentUserFollowing];
-            if (user) {
-                uidsToFetch.push(user.uid);
-            }
-            
-            if (uidsToFetch.length === 0 && !user) {
+            const followingUids = Array.isArray(currentUserFollowing) ? currentUserFollowing : [];
+            const queryUIDs = [...new Set([...followingUids, ...(user ? [user.uid] : [])])]
+                .filter(uid => typeof uid === 'string' && uid.length > 0);
+
+            if (queryUIDs.length === 0) {
                 reelContainer.style.display = 'none';
                 return;
             }
 
-            // Firestore 'in' query is limited to 30 UIDs.
-            const queryUIDs = [...new Set(uidsToFetch)].slice(0, 30);
+            const uidChunks = [];
+            for (let i = 0; i < queryUIDs.length; i += 30) {
+                uidChunks.push(queryUIDs.slice(i, i + 30));
+            }
 
             try {
-                let snapshot = { docs: [], empty: true, forEach: function(){} };
-                if (queryUIDs.length > 0) {
-                    const q = query(collection(db, "stories"),
-                        where("authorUid", "in", queryUIDs),
-                        where("timestamp", ">=", twentyFourHoursAgo),
+                const snapshots = await Promise.all(uidChunks.flatMap(uidChunk => [
+                    getDocs(query(collection(db, "stories"),
+                        where("authorUid", "in", uidChunk),
+                        where("timestamp", ">=", twentyFourHoursAgoIso),
                         orderBy("timestamp", "desc")
-                    );
-                    snapshot = await getDocs(q);
-                }
+                    )),
+                    getDocs(query(collection(db, "stories"),
+                        where("authorUid", "in", uidChunk),
+                        where("timestamp", ">=", Timestamp.fromDate(twentyFourHoursAgo)),
+                        orderBy("timestamp", "desc")
+                    ))
+                ]));
+                if (requestId !== storyLoadRequestId) return;
+
                 const userStoriesMap = new Map();
+                const seenStoryIds = new Set();
                 
-                snapshot.forEach(doc => {
-                    const story = { id: doc.id, ...doc.data() };
-                    if (!userStoriesMap.has(story.authorUid)) {
-                        userStoriesMap.set(story.authorUid, {
-                            authorUid: story.authorUid,
-                            authorName: story.authorName,
-                            authorPhoto: story.authorPhoto,
-                            stories: []
-                        });
-                    }
-                    userStoriesMap.get(story.authorUid).stories.push(story);
+                snapshots.forEach(snapshot => {
+                    snapshot.forEach(storyDoc => {
+                        if (seenStoryIds.has(storyDoc.id)) return;
+                        seenStoryIds.add(storyDoc.id);
+                        const story = { id: storyDoc.id, ...storyDoc.data() };
+                        if (!userStoriesMap.has(story.authorUid)) {
+                            userStoriesMap.set(story.authorUid, {
+                                authorUid: story.authorUid,
+                                authorName: story.authorName || 'User',
+                                authorPhoto: story.authorPhoto || 'logo.png',
+                                stories: []
+                            });
+                        }
+                        userStoriesMap.get(story.authorUid).stories.push(story);
+                    });
                 });
 
                 globalGroupedStories = Array.from(userStoriesMap.values());
-                // Reverse stories internally so oldest play first
-                globalGroupedStories.forEach(group => group.stories.reverse());
+                const getStoryTimestamp = story => {
+                    if (story.timestamp && typeof story.timestamp.toDate === 'function') {
+                        return story.timestamp.toDate().getTime();
+                    }
+                    const timestamp = Date.parse(story.timestamp);
+                    return Number.isNaN(timestamp) ? 0 : timestamp;
+                };
+                globalGroupedStories.forEach(group => {
+                    group.stories.sort((a, b) => getStoryTimestamp(a) - getStoryTimestamp(b));
+                });
+                globalGroupedStories.sort((a, b) =>
+                    getStoryTimestamp(b.stories[b.stories.length - 1]) -
+                    getStoryTimestamp(a.stories[a.stories.length - 1])
+                );
+                const ownStoryIndex = user
+                    ? globalGroupedStories.findIndex(group => group.authorUid === user.uid)
+                    : -1;
+                if (ownStoryIndex > 0) {
+                    globalGroupedStories.unshift(globalGroupedStories.splice(ownStoryIndex, 1)[0]);
+                }
 
                 reelContainer.style.display = 'block';
                 reel.innerHTML = '';
@@ -11520,10 +11596,9 @@
                             <div class="${hasStory ? 'story-ring' : 'story-ring-empty'}">
                                 <img src="${userPhoto}" alt="Your story">
                             </div>
-                            <div class="add-story-badge" onclick="event.stopPropagation(); this.classList.add('badge-clicked'); setTimeout(() => window.location.href='story-blog.html', 300);" title="Add Story">+</div>
+                            <div class="add-story-badge" role="button" tabindex="0" aria-label="Create a story" onclick="event.stopPropagation(); window.location.href='story-camera.html'" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();window.location.href='story-camera.html'}" title="Add Story">+</div>
                         </div>
                         <p>Your Story</p>
-                        <p style="display:inline-flex;justify-content:fit;align-items:center; color: #aaa; font-size:8px;">Tap + to add new story</p>
                     `;
                     
                     if (hasStory) {
@@ -11531,11 +11606,7 @@
                         if (startIdx === -1) startIdx = 0;
                         userDiv.onclick = () => window.openStoryViewer(currentUserStoryGroupIndex, startIdx);
                     } else {
-                        userDiv.onclick = function() {
-                            const badge = this.querySelector('.add-story-badge');
-                            if (badge) badge.classList.add('badge-clicked');
-                            setTimeout(() => window.location.href='story-blog.html', 300);
-                        };
+                        userDiv.onclick = () => { window.location.href = 'story-camera.html'; };
                     }
                     reel.appendChild(userDiv);
                 }
@@ -11568,11 +11639,13 @@
                 }
 
             } catch (e) {
+                if (requestId !== storyLoadRequestId) return;
                 console.error("Error loading stories:", e);
                 if (e.code === 'failed-precondition') {
                     console.error("This error means you need to create a composite index in Firestore for stories. The error message from Firebase should contain a direct link to create it. It will likely be on 'authorUid' and 'timestamp'.");
                 }
-                reelContainer.style.display = 'none';
+                reel.innerHTML = '<p style="color:#aaa; padding: 8px 12px;">Stories could not be loaded. Please try again later.</p>';
+                reelContainer.style.display = user ? 'block' : 'none';
             }
         }
 
@@ -11593,6 +11666,14 @@
             const modal = document.getElementById('story-viewer-modal');
             const content = document.getElementById('story-viewer-content');
             if (!modal || !content) return;
+            window.storyViewerPaused = false;
+            window.storyLongPressHandled = false;
+            if (window.storyPauseTimer) {
+                clearTimeout(window.storyPauseTimer);
+                window.storyPauseTimer = null;
+            }
+            window.viewerTimelineTime = 0;
+            window.viewerLastFrameTime = null;
 
             const group = globalGroupedStories[userIdx];
             const story = group.stories[storyIdx];
@@ -11602,42 +11683,59 @@
             const isOwner = user && user.uid === story.authorUid;
 
             // --- Viewer Tracking ---
-            if (window.storyViewTimer) { clearTimeout(window.storyViewTimer); window.storyViewTimer = null; }
-            if (user && !isOwner && !viewedStories.includes(story.id)) {
-                window.storyViewTimer = setTimeout(async () => {
+            if (user && !isOwner) {
+                void (async () => {
                     const storyRef = doc(db, "stories", story.id);
                     try {
                         const userDoc = await getDoc(doc(db, "users", user.uid));
-                        if (userDoc.exists()) {
-                            const userData = userDoc.data();
-                            const viewerData = {
-                                uid: user.uid,
-                                name: userData.name || user.displayName,
-                                photoURL: userData.photoURL || user.photoURL
-                            };
-                            // Use arrayUnion to avoid duplicates if multiple tabs are open
-                            await updateDoc(storyRef, { viewers: arrayUnion(viewerData) });
+                        const userData = userDoc.exists() ? userDoc.data() : {};
+                        const viewerData = {
+                            uid: user.uid,
+                            name: userData.name || user.displayName || 'User',
+                            photoURL: userData.photoURL || user.photoURL || 'logo.png'
+                        };
+                        const wasAdded = await runTransaction(db, async transaction => {
+                            const storySnap = await transaction.get(storyRef);
+                            if (!storySnap.exists()) return false;
+
+                            const storyData = storySnap.data();
+                            const viewers = Array.isArray(storyData.viewers) ? storyData.viewers : [];
+                            const viewedByUids = Array.isArray(storyData.viewedByUids) ? storyData.viewedByUids : [];
+                            const alreadyViewed = viewedByUids.includes(user.uid) ||
+                                viewers.some(viewer => viewer && typeof viewer === 'object' && viewer.uid === user.uid);
+                            if (alreadyViewed) return false;
+
+                            transaction.update(storyRef, {
+                                viewers: arrayUnion(viewerData),
+                                viewedByUids: arrayUnion(user.uid)
+                            });
+                            return true;
+                        });
+                        if (wasAdded) {
+                            if (!Array.isArray(story.viewers)) story.viewers = [];
+                            story.viewers.push(viewerData);
                         }
-                    } catch (e) { console.error("Error adding story viewer:", e); }
-                }, 3000); // 3 seconds delay for Stories
+                    } catch (e) {
+                        console.error("Error adding story viewer:", e);
+                    }
+                })();
             }
 
             // --- UI Construction ---
             const hasPrev = userIdx > 0 || storyIdx > 0;
             const hasNext = userIdx < globalGroupedStories.length - 1 || storyIdx < group.stories.length - 1;
             const hasTimeline = story.storyTimeline && story.storyTimeline.length > 0;
+            const progressSegments = group.stories.map((_, index) => `
+                <div style="height:3px; flex:1; overflow:hidden; border-radius:3px; background:rgba(255,255,255,0.35);">
+                    <div id="${index === storyIdx ? 'viewer-progress-bar' : `viewer-progress-${index}`}" style="width:${index < storyIdx ? '100' : '0'}%; height:100%; background:#fff; transition:width 80ms linear;"></div>
+                </div>`).join('');
 
             let storyHTML = `
-                <!-- Tap Navigation Overlays (Left/Right Clicks) -->
-                <div style="position: absolute; top: 0; left: 0; width: 40%; height: 100%; z-index: 5;" onclick="window.prevStory(event)"></div>
-                <div style="position: absolute; top: 0; right: 0; width: 40%; height: 100%; z-index: 5;" onclick="window.nextStory(event)"></div>
-
                 ${hasPrev ? `<button class="story-nav-btn prev" onclick="window.prevStory(event)">&#10094;</button>` : ''}
                 ${hasNext ? `<button class="story-nav-btn next" onclick="window.nextStory(event)">&#10095;</button>` : ''}
-                ${hasTimeline ? `
-                <div style="position: absolute; top: 0; left: 0; width: 100%; height: 4px; background: rgba(255,255,255,0.3); z-index: 30; border-top-left-radius: 12px; border-top-right-radius: 12px; overflow: hidden;">
-                    <div id="viewer-progress-bar" style="width: 0%; height: 100%; background: #0d6efd; box-shadow: 0 0 10px #0d6efd;"></div>
-                </div>` : ''}
+                <div aria-label="Story progress" style="position:absolute; top:8px; left:12px; right:12px; display:flex; gap:4px; z-index:30;">
+                    ${progressSegments}
+                </div>
                 
                 <div class="story-header" style="z-index: 20;">
                     <img src="${story.authorPhoto || 'https://via.placeholder.com/40'}" style="cursor:pointer;" onclick="window.location.href='profile.html?uid=${story.authorUid}'">
@@ -11651,7 +11749,10 @@
         }
 
         const bgStyle = story.storyGradient && story.storyGradient !== 'none' ? story.storyGradient : '#000';
-        storyHTML += `<div class="story-media-stage" style="position: relative; width: 100%; height: 80vh; height: 80dvh; min-height: 400px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: ${bgStyle}; border-radius: 8px; margin: 5px 0;">`;
+        storyHTML += `<div class="story-media-stage" style="position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; background: ${bgStyle};">`;
+        storyHTML += `
+            <div style="position: absolute; top: 0; left: 0; width: 40%; height: 100%; z-index: 5;" onclick="window.prevStory(event)"></div>
+            <div style="position: absolute; top: 0; right: 0; width: 40%; height: 100%; z-index: 5;" onclick="window.nextStory(event)"></div>`;
         const filterStyle = story.imageFilter && story.imageFilter !== 'none' ? `filter: ${story.imageFilter};` : '';
         
         if (hasTimeline) {
@@ -11660,7 +11761,7 @@
             storyHTML += `<video id="viewer-media-vid" autoplay muted playsinline style="max-width: 100%; max-height: 100%; object-fit: contain; z-index: 1; display: none; ${filterStyle}"></video>`;
             storyHTML += `</div>`;
         } else if (story.statusVideo) {
-            storyHTML += `<video src="${story.statusVideo}" autoplay muted loop playsinline style="max-width: 100%; max-height: 100%; object-fit: contain; z-index: 1; ${filterStyle}"></video>`;
+            storyHTML += `<video id="viewer-story-video" src="${story.statusVideo}" autoplay muted playsinline style="max-width: 100%; max-height: 100%; object-fit: contain; z-index: 1; ${filterStyle}"></video>`;
         } else if (story.statusImage) {
             storyHTML += `<img src="${story.statusImage}" style="max-width: 100%; max-height: 100%; object-fit: contain; z-index: 1; ${filterStyle}">`;
         }
@@ -11736,8 +11837,8 @@
 
             // Viewers count for owner
             if (isOwner) {
-                const viewersCount = story.viewers ? story.viewers.length : 0;
-                const likesCount = story.likes ? story.likes.length : 0;
+                const viewersCount = getUniqueStoryViewers(story).length;
+                const likesCount = Array.isArray(story.likes) ? story.likes.length : 0;
                 storyHTML += `
                     <div style="display: flex; justify-content: space-between; align-items: center; padding: 0 10px;">
                         <div onclick="window.showStoryViewers('${story.id}')" style="cursor: pointer; color: #ccc; font-size: 0.9rem;">
@@ -11752,7 +11853,7 @@
 
             // Like and Reply for non-owners
             if (user && !isOwner) {
-                const likes = story.likes || [];
+                const likes = Array.isArray(story.likes) ? story.likes : [];
                 const hasLiked = likes.includes(user.uid);
                 
                 let remixBtnHtml = '';
@@ -11784,6 +11885,35 @@
 
             content.innerHTML = storyHTML;
             modal.style.display = 'flex';
+            const mediaStage = content.querySelector('.story-media-stage');
+            if (mediaStage) {
+                mediaStage.onpointerdown = () => {
+                    window.storyPauseTimer = setTimeout(() => {
+                        window.storyViewerPaused = true;
+                        window.storyLongPressHandled = true;
+                        const video = document.getElementById('viewer-story-video') ||
+                            document.getElementById('viewer-media-vid');
+                        if (video) video.pause();
+                        if (window.currentStoryAudio) window.currentStoryAudio.pause();
+                    }, 250);
+                };
+                const resumeStory = () => {
+                    if (window.storyPauseTimer) {
+                        clearTimeout(window.storyPauseTimer);
+                        window.storyPauseTimer = null;
+                    }
+                    if (window.storyViewerPaused) {
+                        window.storyViewerPaused = false;
+                        const video = document.getElementById('viewer-story-video') ||
+                            document.getElementById('viewer-media-vid');
+                        if (video) video.play().catch(() => {});
+                        if (window.currentStoryAudio) window.currentStoryAudio.play().catch(() => {});
+                    }
+                };
+                mediaStage.onpointerup = resumeStory;
+                mediaStage.onpointercancel = resumeStory;
+                mediaStage.onpointerleave = resumeStory;
+            }
 
             if (story.audioData) {
                 window.currentStoryAudio = document.getElementById('story-viewer-audio');
@@ -11794,12 +11924,8 @@
             }
             
             // Start Timeline Playback Engine
-            if (hasTimeline) {
-                window.currentStoryTimeline = story.storyTimeline;
-                window.viewerTimelineTime = 0;
-                window.viewerLastFrameTime = null;
-                window.viewerAnimationFrameId = requestAnimationFrame(window.viewerPlaybackLoop);
-            }
+            window.currentStoryTimeline = hasTimeline ? story.storyTimeline : [];
+            window.viewerAnimationFrameId = requestAnimationFrame(window.viewerPlaybackLoop);
 
             if (!viewedStories.includes(story.id)) {
                 viewedStories.push(story.id);
@@ -11814,6 +11940,10 @@
 
         window.nextStory = function(e) {
             if(e) e.stopPropagation();
+            if (window.storyLongPressHandled) {
+                window.storyLongPressHandled = false;
+                return;
+            }
             const group = globalGroupedStories[currentStoryUserIdx];
             if (currentStoryIdx < group.stories.length - 1) {
                 window.openStoryViewer(currentStoryUserIdx, currentStoryIdx + 1);
@@ -11826,6 +11956,10 @@
 
         window.prevStory = function(e) {
             if(e) e.stopPropagation();
+            if (window.storyLongPressHandled) {
+                window.storyLongPressHandled = false;
+                return;
+            }
             if (currentStoryIdx > 0) {
                 window.openStoryViewer(currentStoryUserIdx, currentStoryIdx - 1);
             } else if (currentStoryUserIdx > 0) {
@@ -11835,7 +11969,11 @@
         };
 
         window.closeStoryViewer = function() {
-            if (window.storyViewTimer) { clearTimeout(window.storyViewTimer); window.storyViewTimer = null; }
+            if (window.storyPauseTimer) {
+                clearTimeout(window.storyPauseTimer);
+                window.storyPauseTimer = null;
+            }
+            window.storyViewerPaused = false;
             if (window.currentStoryAudio) {
                 window.currentStoryAudio.pause();
                 window.currentStoryAudio = null;
