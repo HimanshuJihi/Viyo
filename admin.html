@@ -532,6 +532,8 @@
             measurementId: "G-H3TLWST161"
         };
 
+        // Enable only after the matching Firebase Functions and Firestore rules are deployed.
+        const ADMIN_FUNCTIONS_ENABLED = false;
         const VIYOU_SITE_URL = 'https://viyou.in/';
 
         function getPromotionTargetUrl(targetUrl) {
@@ -574,6 +576,7 @@
         }
 
         async function recordSuccessfulAdminWrite(activity) {
+            if (!ADMIN_FUNCTIONS_ENABLED) return;
             try {
                 await recordAdminActivityCallable(activity);
             } catch (error) {
@@ -710,6 +713,7 @@
         }
 
         async function sendAdminSessionHeartbeat() {
+            if (!ADMIN_FUNCTIONS_ENABLED) return;
             if (!adminSessionId || !adminSessionUid || auth.currentUser?.uid !== adminSessionUid) return;
             try {
                 await heartbeatAdminSessionCallable({
@@ -722,6 +726,7 @@
         }
 
         async function startAdminActivityTracking(user) {
+            if (!ADMIN_FUNCTIONS_ENABLED) return;
             adminSessionUid = user.uid;
             adminSessionId = null;
             lastAdminInteractionAt = Date.now();
@@ -763,11 +768,15 @@
                     ? adminSessionId
                     : localStorage.getItem(storageKey);
                 if (sessionId) {
-                    try {
-                        await endAdminSessionCallable({ sessionId, reason: 'logout' });
-                    } catch (error) {
-                        reportAdminTrackingError(error);
-                    } finally {
+                    if (ADMIN_FUNCTIONS_ENABLED) {
+                        try {
+                            await endAdminSessionCallable({ sessionId, reason: 'logout' });
+                        } catch (error) {
+                            reportAdminTrackingError(error);
+                        } finally {
+                            localStorage.removeItem(storageKey);
+                        }
+                    } else {
                         localStorage.removeItem(storageKey);
                     }
                 }
@@ -1297,6 +1306,10 @@
         }
 
         window.loadAdminActivity = async () => {
+            if (!ADMIN_FUNCTIONS_ENABLED) {
+                activityStatus.textContent = 'Activity tracking is paused. Enable the Firebase backend feature after Functions and Firestore rules are deployed.';
+                return;
+            }
             const startDate = activityStartDate.value;
             const endDate = activityEndDate.value;
             if (!startDate || !endDate || startDate > endDate) {
@@ -1685,17 +1698,32 @@
                 let permissions = {};
                 
                 try {
-                    if (user.emailVerified && user.email && adminEmails.includes(user.email.toLowerCase())) {
-                        await ensureSuperadminClaims({});
-                        await user.getIdToken(true);
-                        isAbsoluteSuperAdmin = true;
+                    if (ADMIN_FUNCTIONS_ENABLED) {
+                        if (user.emailVerified && user.email && adminEmails.includes(user.email.toLowerCase())) {
+                            await ensureSuperadminClaims({});
+                            await user.getIdToken(true);
+                            isAbsoluteSuperAdmin = true;
+                        }
+                        const tokenResult = await user.getIdTokenResult(true);
+                        isSuperAdmin = tokenResult.claims.superAdmin === true;
+                        isTeamMember = tokenResult.claims.teamMember === true;
+                        permissions = tokenResult.claims.teamPermissions || {};
+                    } else {
+                        if (user.emailVerified && user.email && adminEmails.includes(user.email.toLowerCase())) {
+                            isSuperAdmin = true;
+                            isAbsoluteSuperAdmin = true;
+                        }
+                        if (!isSuperAdmin) {
+                            const userDoc = await getDoc(doc(db, "users", user.uid));
+                            if (userDoc.exists()) {
+                                const userData = userDoc.data();
+                                permissions = userData.adminPermissions || {};
+                                isTeamMember = userData.isTeamMember === true || userData.adminPermissions != null;
+                            }
+                        }
                     }
-                    const tokenResult = await user.getIdTokenResult(true);
-                    isSuperAdmin = tokenResult.claims.superAdmin === true;
-                    isTeamMember = tokenResult.claims.teamMember === true;
-                    permissions = tokenResult.claims.teamPermissions || {};
                 } catch (error) {
-                    console.error("Error verifying admin claims:", error);
+                    console.error("Error verifying admin access:", error);
                     adminContent.style.display = 'none';
                     adminTabs.style.display = 'none';
                     authMessage.style.display = 'block';
@@ -1787,7 +1815,7 @@
                     const sessionId = adminSessionUid === user.uid
                         ? adminSessionId
                         : localStorage.getItem(storageKey);
-                    if (sessionId) {
+                    if (ADMIN_FUNCTIONS_ENABLED && sessionId) {
                         try {
                             await endAdminSessionCallable({
                                 sessionId,
@@ -1798,6 +1826,8 @@
                         } finally {
                             localStorage.removeItem(storageKey);
                         }
+                    } else if (sessionId) {
+                        localStorage.removeItem(storageKey);
                     }
                     adminHeaderSignOutButton.style.display = 'none';
                     authMessage.style.display = 'block';
@@ -1989,16 +2019,33 @@
             };
 
             try {
-                const result = await setTeamMemberPermissionsCallable({
-                    uid: currentEditingTeamMemberUid,
-                    permissions: perms,
-                });
-                if (!result.data.auditRecorded) {
-                    showToast("Permissions changed, but the activity entry could not be recorded.", "error");
+                if (ADMIN_FUNCTIONS_ENABLED) {
+                    const result = await setTeamMemberPermissionsCallable({
+                        uid: currentEditingTeamMemberUid,
+                        permissions: perms,
+                    });
+                    if (!result.data.auditRecorded) {
+                        showToast("Permissions changed, but the activity entry could not be recorded.", "error");
+                    } else {
+                        showToast(result.data.teamMember
+                            ? "Team member permissions updated. Ask them to sign in again to refresh access."
+                            : "Team member access removed.");
+                    }
                 } else {
-                    showToast(result.data.teamMember
-                        ? "Team member permissions updated. Ask them to sign in again to refresh access."
-                        : "Team member access removed.");
+                    const hasAnyPermission = Object.values(perms).some(value => value === true);
+                    if (hasAnyPermission) {
+                        await updateDoc(doc(db, "users", currentEditingTeamMemberUid), {
+                            adminPermissions: { ...perms, isSuperAdmin: false },
+                            isTeamMember: true,
+                        });
+                        showToast("Team member permissions updated successfully.");
+                    } else {
+                        await updateDoc(doc(db, "users", currentEditingTeamMemberUid), {
+                            adminPermissions: deleteField(),
+                            isTeamMember: deleteField(),
+                        });
+                        showToast("Team member removed from team (no permissions).");
+                    }
                 }
                 
                 document.getElementById('team-member-permissions-card').style.display = 'none';

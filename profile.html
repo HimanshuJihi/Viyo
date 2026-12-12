@@ -405,6 +405,7 @@
     let pendingPlaylistContent = null;
     let isUserVerified = false; // Flag to check if current user (owner) is verified
     let isViewerAdmin = false;
+    const ADMIN_FUNCTIONS_ENABLED = false; // Keep aligned with admin.html until Firebase backend deployment.
     window.isViewingRestrictedProfile = false; // Use window scope for SPA access
     let isProfileOwner = false;
 
@@ -571,11 +572,18 @@
             try {
                 const userDocRef = doc(db, "users", user.uid);
                 const userDocSnap = await getDoc(userDocRef);
-                const tokenResult = await user.getIdTokenResult();
-                isViewerAdmin = tokenResult.claims.superAdmin === true;
+                const tokenResult = ADMIN_FUNCTIONS_ENABLED
+                    ? await user.getIdTokenResult()
+                    : null;
+                if (ADMIN_FUNCTIONS_ENABLED) {
+                    isViewerAdmin = tokenResult.claims.superAdmin === true;
+                }
                 if (userDocSnap.exists()) {
                     viewerData = userDocSnap.data();
                     window.currentUserData = viewerData;
+                    if (!ADMIN_FUNCTIONS_ENABLED) {
+                        isViewerAdmin = viewerData.isAdmin === true;
+                    }
                 }
                 let themeToApply = 'dark'; // default
                 if (viewerData.theme) {
